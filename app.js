@@ -405,7 +405,7 @@ function openMenu() {
   const sections = [
     ['course', 'Основной курс', `Уроки: ${passed} из ${lessons.length}${patterns ? `, паттерны: ${learned} из ${patterns.cards.length}` : ''}`],
     ['glossary', 'Словарь', 'Все термины курса'],
-    ['tools', 'Инструменты', 'Калькулятор риска'],
+    ['tools', 'Инструменты', 'Калькулятор и чек-лист'],
   ];
 
   menu.innerHTML = `
@@ -943,7 +943,7 @@ function renderGlossary() {
   };
 }
 
-/* ---------- Инструменты: калькулятор риска ---------- */
+/* ---------- Инструменты: калькулятор риска и чек-лист ---------- */
 
 const CALC_KEY = 'trading-course:calc'; // только на устройстве: это черновик, а не прогресс
 const CALC_FIELDS = [
@@ -1018,6 +1018,91 @@ function calcResultHtml(values) {
     ${warnings.map(([color, text]) => `<p class="calc-warning c-${color}">${text}</p>`).join('')}`;
 }
 
+const CHECK_KEY = 'trading-course:checklist'; // тоже только на устройстве
+const CHECK_ITEMS = [
+  { id: 'reason', title: 'Есть причина для входа', text: 'Могу объяснить сценарий одним предложением.' },
+  { id: 'stop', title: 'Стоп-лосс выбран', text: 'Знаю цену, при которой идея неверна, и поставлю стоп сразу.' },
+  { id: 'risk', title: 'Риск и размер позиции посчитаны', text: 'По стопу потеряю не больше 1–2% депозита.' },
+  { id: 'target', title: 'Цель выбрана', text: 'Знаю, где заберу прибыль, и она больше возможного убытка.' },
+  { id: 'fees', title: 'Комиссия учтена', text: 'Цель в разы больше комиссии за вход и выход.' },
+  { id: 'calm', title: 'Нет спешки и эмоций', text: 'Не отыгрываюсь и не боюсь упустить движение.' },
+];
+
+function loadChecks() {
+  try {
+    const saved = parse(localStorage.getItem(CHECK_KEY));
+    return new Set(Array.isArray(saved) ? saved.filter((id) => CHECK_ITEMS.some((item) => item.id === id)) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+const checklistHtml = () => `
+  <section class="tool">
+    <h2>Чек-лист перед сделкой</h2>
+    <p class="lead">Пройди пункты до входа, пока голова холодная.</p>
+    <div class="checklist card">
+      <div class="progress-top">
+        <span data-check-count></span>
+        <button class="check-reset" data-check-reset>Сбросить</button>
+      </div>
+      <div class="bar" aria-hidden="true"><span data-check-bar></span></div>
+      ${CHECK_ITEMS.map((item) => `
+        <label class="check">
+          <input type="checkbox" value="${item.id}">
+          <span>
+            <span class="check-title">${item.title}</span>
+            <span class="check-text">${item.text}</span>
+          </span>
+        </label>`).join('')}
+      <p class="check-status" role="status"></p>
+    </div>
+  </section>`;
+
+function bindChecklist() {
+  const checked = loadChecks();
+  const boxes = [...app.querySelectorAll('.check input')];
+  const count = app.querySelector('[data-check-count]');
+  const bar = app.querySelector('[data-check-bar]');
+  const reset = app.querySelector('[data-check-reset]');
+  const status = app.querySelector('.check-status');
+
+  const update = () => {
+    const total = CHECK_ITEMS.length;
+    const left = total - checked.size;
+    boxes.forEach((box) => { box.checked = checked.has(box.value); });
+    count.textContent = `Готово: ${checked.size} из ${total}`;
+    bar.style.width = `${(checked.size / total) * 100}%`;
+    reset.disabled = checked.size === 0;
+    status.className = `check-status ${left ? 'c-gold' : 'c-green'}`;
+    status.textContent = left
+      ? `Пока не готово: ${plural(left, 'остался', 'осталось', 'осталось')} ${left} ${plural(left, 'пункт', 'пункта', 'пунктов')}. Если на какой-то нет ответа, сделку лучше пропустить.`
+      : 'План проверен. Прибыль это не гарантирует, зато риск посчитан заранее.';
+  };
+  const save = () => {
+    try {
+      localStorage.setItem(CHECK_KEY, JSON.stringify([...checked]));
+    } catch {
+      // Не сохранилось — отметки останутся до ухода с экрана.
+    }
+    update();
+  };
+
+  boxes.forEach((box) => {
+    box.onchange = () => {
+      if (box.checked) checked.add(box.value);
+      else checked.delete(box.value);
+      save();
+      if (checked.size === CHECK_ITEMS.length) haptic('success');
+    };
+  });
+  reset.onclick = () => {
+    checked.clear();
+    save();
+  };
+  update();
+}
+
 function renderTools() {
   let saved = {};
   try {
@@ -1029,7 +1114,9 @@ function renderTools() {
   app.innerHTML = `
     ${headerHtml()}
     <h1 tabindex="-1">Инструменты</h1>
-    <p class="lead">Калькулятор риска посчитает размер сделки по правилу из урока 2.</p>
+    <section class="tool">
+    <h2>Калькулятор риска</h2>
+    <p class="lead">Посчитает размер сделки по правилу из урока 2.</p>
 
     <form class="calc card" novalidate>
       ${CALC_FIELDS.map((f) => `
@@ -1040,9 +1127,13 @@ function renderTools() {
         </label>`).join('')}
     </form>
     <div class="calc-result" aria-live="polite"></div>
-    <p class="disclaimer">Расчёт без комиссий, фандинга и проскальзывания, ликвидация примерная. ${esc(course.disclaimer)}</p>`;
+    <p class="disclaimer">Расчёт без комиссий, фандинга и проскальзывания, ликвидация примерная.</p>
+    </section>
+    ${checklistHtml()}
+    <p class="disclaimer">${esc(course.disclaimer)}</p>`;
 
   bindHeader();
+  bindChecklist();
   const form = app.querySelector('.calc');
   const update = () => {
     const raw = Object.fromEntries(new FormData(form));

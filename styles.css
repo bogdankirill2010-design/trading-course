@@ -264,6 +264,25 @@ html:has(.menu[open]) { overflow: hidden; }
 .calc-error { padding: 14px 16px; color: var(--hint); }
 .calc-warning { padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--c) 35%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--c) 9%, transparent); font-size: 15px; line-height: 1.4; }
 
+/* Чек-лист */
+.tool { margin-top: 22px; }
+.tool + .tool { margin-top: 36px; }
+.tool .lead { margin-top: 4px; }
+.tool .calc { margin-top: 14px; }
+.tool .disclaimer { margin-top: 12px; }
+.checklist { margin-top: 14px; padding: 16px; }
+.checklist .progress-top { align-items: center; margin-bottom: 8px; }
+.checklist .bar { margin-bottom: 6px; }
+.check-reset { min-height: 40px; margin: -6px -8px -6px 0; padding: 6px 8px; border: 0; background: none; color: var(--gold); font-weight: 500; }
+.check-reset:disabled { color: var(--hint); opacity: .6; cursor: default; }
+.check { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 12px; padding: 13px 0; border-bottom: 1px solid var(--border); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.check input { display: grid; place-items: center; width: 26px; height: 26px; margin: 0; border: 2px solid var(--hint); border-radius: 8px; background: none; appearance: none; cursor: pointer; }
+.check input:checked { border-color: var(--green); background: var(--green); }
+.check input:checked::after { content: "✓"; color: var(--card); font-size: 16px; font-weight: 700; line-height: 1; }
+.check-title { display: block; font-weight: 600; line-height: 1.35; }
+.check-text { display: block; margin-top: 2px; color: var(--hint); font-size: 14px; line-height: 1.4; }
+.check-status { margin-top: 14px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--c) 35%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--c) 9%, transparent); font-size: 15px; line-height: 1.4; }
+
 /* Словарь */
 .search { width: 100%; min-height: 50px; margin: 20px 0 0; padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); color: var(--text); font: inherit; appearance: none; }
 .search::placeholder { color: var(--hint); opacity: 1; }
