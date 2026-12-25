@@ -1,20 +1,19 @@
-const STORAGE_KEY = 'trading-course:progress';
-const RESET_KEY = 'trading-course:reset-at';
-const CLOUD_KEY = 'progress'; // в CloudStorage двоеточие в ключах запрещено
 const CLOUD_TIMEOUT = 10000;
 const app = document.getElementById('app');
 
 let course;
 let lessons = [];
+let patterns = null; // { title, subtitle, cards, quiz } или null, если файл не загрузился
 let tg = null; // Telegram.WebApp, если приложение открыто внутри Telegram
 
-/* ---------- Прогресс: { [id урока]: { score, total, at } } ----------
-   at — когда урок пройден. У записей из первой версии его нет, это считается нулём.
-   resetAt — когда прогресс сбросили: всё, что пройдено раньше, больше не учитывается. */
+/* ---------- Прогресс ----------
+   Записи двух видов:
+   - результат теста { score, total, at }: при объединении берём лучший;
+   - отметка карточки { mark, at }: при объединении берём последнюю.
+   at — время записи. У записей из первой версии его нет, это считается нулём.
+   resetAt — время сброса: всё, что записано раньше, больше не учитывается. */
 
-let progress = {};
-let resetAt = 0;
-loadProgress();
+const MARKS = ['learned', 'repeat', 'none']; // none — отметку сняли
 
 function parse(json) {
   try {
@@ -25,62 +24,114 @@ function parse(json) {
 }
 
 // Оставляет только корректные записи: данные из хранилища могут быть повреждены.
-function cleanLessons(raw) {
+function cleanItems(raw) {
   const result = {};
   if (!raw || typeof raw !== 'object') return result;
   for (const [id, r] of Object.entries(raw)) {
+    const at = Number(r?.at) || 0;
     if (Number.isFinite(r?.score) && Number.isFinite(r?.total)) {
-      result[id] = { score: r.score, total: r.total, at: Number(r.at) || 0 };
+      result[id] = { score: r.score, total: r.total, at };
+    } else if (MARKS.includes(r?.mark)) {
+      result[id] = { mark: r.mark, at };
     }
   }
   return result;
 }
 
-function loadProgress() {
-  try {
-    progress = cleanLessons(parse(localStorage.getItem(STORAGE_KEY)));
-    resetAt = Number(localStorage.getItem(RESET_KEY)) || 0;
-  } catch {
-    // Хранилище недоступно (приватный режим): прогресс живёт до закрытия страницы.
-  }
+function mergeRecords(x, y) {
+  if (x.mark || y.mark) return y.at > x.at ? y : x;
+  return { ...(y.score > x.score ? y : x), at: Math.max(x.at, y.at) };
 }
 
-function saveLocal() {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
-    if (resetAt) localStorage.setItem(RESET_KEY, String(resetAt));
-  } catch {
-    // См. loadProgress.
-  }
-}
-
-function saveProgress() {
-  saveLocal();
-  syncCloud();
-}
-
-// Урок пройден, если он пройден хотя бы на одном устройстве. Результат берём лучший.
 function mergeProgress(a, b) {
-  const merged = { resetAt: Math.max(a.resetAt, b.resetAt), lessons: {} };
-  for (const id of new Set([...Object.keys(a.lessons), ...Object.keys(b.lessons)])) {
-    const results = [a.lessons[id], b.lessons[id]]
+  const merged = { resetAt: Math.max(a.resetAt, b.resetAt), items: {} };
+  for (const id of new Set([...Object.keys(a.items), ...Object.keys(b.items)])) {
+    const records = [a.items[id], b.items[id]]
       .filter((r) => r && (!merged.resetAt || r.at > merged.resetAt));
-    if (!results.length) continue;
-    const best = results.reduce((x, y) => (y.score > x.score ? y : x));
-    merged.lessons[id] = { ...best, at: Math.max(...results.map((r) => r.at)) };
+    if (records.length) merged.items[id] = records.reduce(mergeRecords);
   }
   return merged;
 }
 
 const sameProgress = (a, b) => {
-  const ids = Object.keys(a.lessons);
+  const ids = Object.keys(a.items);
   return a.resetAt === b.resetAt
-    && ids.length === Object.keys(b.lessons).length
-    && ids.every((id) => {
-      const [x, y] = [a.lessons[id], b.lessons[id]];
-      return y && x.score === y.score && x.total === y.total && x.at === y.at;
-    });
+    && ids.length === Object.keys(b.items).length
+    && ids.every((id) => JSON.stringify(a.items[id]) === JSON.stringify(b.items[id]));
 };
+
+/* Хранилище прогресса: localStorage и, внутри Telegram, CloudStorage.
+   field — имя поля с записями в облаке. */
+function createStore({ localKey, resetKey, cloudKey, field }) {
+  const store = { items: {}, resetAt: 0 };
+  let syncing = false;
+  let syncAgain = false;
+
+  try {
+    store.items = cleanItems(parse(localStorage.getItem(localKey)));
+    store.resetAt = Number(localStorage.getItem(resetKey)) || 0;
+  } catch {
+    // Хранилище недоступно (приватный режим): прогресс живёт до закрытия страницы.
+  }
+
+  function saveLocal() {
+    try {
+      localStorage.setItem(localKey, JSON.stringify(store.items));
+      if (store.resetAt) localStorage.setItem(resetKey, String(store.resetAt));
+    } catch {
+      // См. чтение выше.
+    }
+  }
+
+  // Всегда сначала читаем облако и объединяем, чтобы не затереть записи с другого устройства.
+  // При любой ошибке прогресс остаётся в localStorage и уйдёт в облако в следующий раз.
+  store.sync = async () => {
+    if (!supports('6.9') || !tg.CloudStorage) return;
+    if (syncing) {
+      syncAgain = true;
+      return;
+    }
+    syncing = true;
+    try {
+      do {
+        syncAgain = false;
+        const saved = parse(await cloudCall('getItem', cloudKey));
+        const cloud = { resetAt: Number(saved?.resetAt) || 0, items: cleanItems(saved?.[field]) };
+        const merged = mergeProgress(store, cloud);
+
+        if (!sameProgress(merged, store)) {
+          Object.assign(store, merged);
+          saveLocal();
+          // Открытый урок или тест не перерисовываем, чтобы не потерять ответы.
+          if (lessons.length && !history.state?.view) renderRoot();
+        }
+        if (!sameProgress(merged, cloud)) {
+          await cloudCall('setItem', cloudKey, JSON.stringify({ resetAt: merged.resetAt, [field]: merged.items }));
+        }
+      } while (syncAgain);
+    } catch (error) {
+      console.warn('Облако Telegram недоступно, прогресс сохранён на устройстве:', error.message);
+    } finally {
+      syncing = false;
+    }
+  };
+
+  store.set = (id, record) => {
+    const next = { ...record, at: Date.now() };
+    store.items[id] = store.items[id] && !next.mark ? mergeRecords(store.items[id], next) : next;
+    saveLocal();
+    store.sync();
+  };
+
+  store.reset = () => {
+    store.items = {};
+    store.resetAt = Date.now();
+    saveLocal();
+    store.sync();
+  };
+
+  return store;
+}
 
 /* ---------- Облако Telegram ---------- */
 
@@ -95,41 +146,25 @@ function cloudCall(method, ...args) {
   });
 }
 
-let syncing = false;
-let syncAgain = false;
+const progress = createStore({
+  localKey: 'trading-course:progress',
+  resetKey: 'trading-course:reset-at',
+  cloudKey: 'progress', // в CloudStorage двоеточие в ключах запрещено
+  field: 'lessons',
+});
 
-// Всегда сначала читаем облако и объединяем, чтобы не затереть уроки с другого устройства.
-// При любой ошибке прогресс остаётся в localStorage и уйдёт в облако в следующий раз.
-async function syncCloud() {
-  if (!supports('6.9') || !tg.CloudStorage) return;
-  if (syncing) {
-    syncAgain = true;
-    return;
-  }
-  syncing = true;
-  try {
-    do {
-      syncAgain = false;
-      const saved = parse(await cloudCall('getItem', CLOUD_KEY));
-      const cloud = { resetAt: Number(saved?.resetAt) || 0, lessons: cleanLessons(saved?.lessons) };
-      const local = { resetAt, lessons: progress };
-      const merged = mergeProgress(local, cloud);
+// Ключи записей: id карточки и TEST_ID для результата теста.
+const TEST_ID = '_test';
+const patternProgress = createStore({
+  localKey: 'trading-course:patterns',
+  resetKey: 'trading-course:patterns-reset-at',
+  cloudKey: 'patterns',
+  field: 'items',
+});
 
-      if (!sameProgress(merged, local)) {
-        ({ resetAt, lessons: progress } = merged);
-        saveLocal();
-        // Открытый урок не перерисовываем, чтобы не потерять ответы.
-        if (lessons.length && !history.state?.view) renderHome();
-      }
-      if (!sameProgress(merged, cloud)) {
-        await cloudCall('setItem', CLOUD_KEY, JSON.stringify(merged));
-      }
-    } while (syncAgain);
-  } catch (error) {
-    console.warn('Облако Telegram недоступно, прогресс сохранён на устройстве:', error.message);
-  } finally {
-    syncing = false;
-  }
+function syncCloud() {
+  progress.sync();
+  patternProgress.sync();
 }
 
 /* ---------- Текст ---------- */
@@ -209,7 +244,7 @@ function compareBlock(b) {
   </div>`;
 }
 
-function chartBlock({ candles, zones = [], lines = [], segments = [], labels = [], caption = '' }) {
+function chartBlock({ candles, zones = [], lines = [], segments = [], labels = [], caption = '', alt = '' }) {
   const W = 320;
   const H = 180;
   const PAD_X = 6;
@@ -260,19 +295,84 @@ function chartBlock({ candles, zones = [], lines = [], segments = [], labels = [
   }).join('');
 
   return `<figure class="chart card">
-    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(caption || 'График')}">${zoneSvg}${lineSvg}${candleSvg}${segmentSvg}${labelSvg}</svg>
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(alt || caption || 'График')}">${zoneSvg}${lineSvg}${candleSvg}${segmentSvg}${labelSvg}</svg>
     ${caption ? `<figcaption>${rich(caption)}</figcaption>` : ''}
   </figure>`;
 }
 
-/* ---------- Экраны ---------- */
+/* ---------- Вопрос теста (общий для уроков и паттернов) ---------- */
+
+const questionHtml = (q, qi, total, extra = '') => `
+  <div class="question card">
+    <p class="hint">Вопрос ${qi + 1} из ${total}</p>
+    <h3 id="q${qi}">${rich(q.question)}</h3>
+    ${extra}
+    <div class="options" role="group" aria-labelledby="q${qi}">
+      ${q.options.map((o) => `<button class="option"><span>${rich(o.text)}</span></button>`).join('')}
+    </div>
+    <div class="why" aria-live="polite"></div>
+  </div>`;
+
+// Показывает правильный ответ и пояснение. Возвращает true, если выбран верный вариант.
+function revealAnswer(box, { options }, picked) {
+  const buttons = [...box.querySelectorAll('.option')];
+  const answer = options[picked];
+  const right = options.find((o) => o.correct);
+  const ok = answer === right;
+
+  buttons.forEach((b, i) => {
+    b.disabled = true;
+    if (options[i] === right) b.classList.add('right');
+  });
+  if (!ok) buttons[picked].classList.add('wrong');
+
+  box.querySelector('.why').innerHTML = ok
+    ? `<p><b class="good">Верно.</b> ${rich(answer.why)}</p>`
+    : `<p><b class="bad">Не совсем.</b> ${rich(answer.why)}</p>
+       <p><b class="good">Правильный ответ: ${rich(right.text)}.</b> ${rich(right.why)}</p>`;
+  return ok;
+}
+
+function bindQuestion(box, q, onAnswer) {
+  box.querySelectorAll('.option').forEach((btn, i) => {
+    btn.onclick = () => {
+      const ok = revealAnswer(box, q, i);
+      haptic(ok ? 'success' : 'error');
+      onAnswer(ok, i);
+    };
+  });
+}
+
+/* ---------- Экраны курса ---------- */
+
+const tabsHtml = (active) => `
+  <nav class="tabs" aria-label="Разделы">
+    ${[['course', 'Курс'], ['patterns', 'Паттерны']].map(([id, name]) => `
+      <button class="tab" data-tab="${id}"${id === active ? ' aria-current="page"' : ''}>${name}</button>`).join('')}
+  </nav>`;
+
+function bindTabs() {
+  app.querySelectorAll('[data-tab]').forEach((btn) => {
+    btn.onclick = () => {
+      if (btn.hasAttribute('aria-current')) return;
+      history.replaceState(btn.dataset.tab === 'patterns' ? { tab: 'patterns' } : null, '');
+      render();
+    };
+  });
+}
+
+const progressBar = (percent, label) => `
+  <div class="bar" role="progressbar" aria-label="${label}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}">
+    <span style="width:${percent}%"></span>
+  </div>`;
 
 function renderHome() {
-  const doneCount = lessons.filter((l) => progress[l.id]).length;
+  const doneCount = lessons.filter((l) => progress.items[l.id]).length;
   const percent = Math.round((doneCount / lessons.length) * 100);
-  const next = lessons.find((l) => !progress[l.id]);
+  const next = lessons.find((l) => !progress.items[l.id]);
 
   app.innerHTML = `
+    ${tabsHtml('course')}
     <h1 tabindex="-1">${esc(course.title)}</h1>
     <p class="lead">${esc(course.subtitle)}</p>
 
@@ -281,15 +381,13 @@ function renderHome() {
         <span>${next ? `Пройдено ${doneCount} из ${lessons.length}` : 'Курс пройден'}</span>
         <span>${percent}%</span>
       </div>
-      <div class="bar" role="progressbar" aria-label="Прогресс курса" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}">
-        <span style="width:${percent}%"></span>
-      </div>
+      ${progressBar(percent, 'Прогресс курса')}
       ${next ? `<button class="btn" data-open="${esc(next.id)}">${doneCount ? `Продолжить: урок ${lessons.indexOf(next) + 1}` : 'Начать первый урок'}</button>` : ''}
     </section>
 
     <ol class="lessons card">
       ${lessons.map((l, i) => {
-        const result = progress[l.id];
+        const result = progress.items[l.id];
         return `<li><button class="lesson ${result ? 'is-done' : l === next ? 'is-next' : ''}" data-open="${esc(l.id)}">
           <span class="lesson-num" aria-hidden="true">${result ? '✓' : i + 1}</span>
           <span>
@@ -304,15 +402,14 @@ function renderHome() {
     <p class="disclaimer">${esc(course.disclaimer)}</p>
     ${doneCount ? '<button class="btn btn-plain reset" data-reset>Сбросить прогресс</button>' : ''}`;
 
+  bindTabs();
   app.querySelectorAll('[data-open]').forEach((btn) => {
     btn.onclick = () => go({ view: 'lesson', id: btn.dataset.open });
   });
   const reset = app.querySelector('[data-reset]');
   if (reset) reset.onclick = async () => {
     if (!(await ask('Сбросить прогресс по всем урокам?'))) return;
-    progress = {};
-    resetAt = Date.now();
-    saveProgress();
+    progress.reset();
     render();
   };
 }
@@ -341,15 +438,7 @@ function renderLesson(lesson) {
 
     <section class="quiz">
       <h2>Проверь себя</h2>
-      ${lesson.quiz.map((q, qi) => `
-        <div class="question card" data-q="${qi}">
-          <p class="hint">Вопрос ${qi + 1} из ${lesson.quiz.length}</p>
-          <h3 id="q${qi}">${rich(q.question)}</h3>
-          <div class="options" role="group" aria-labelledby="q${qi}">
-            ${q.options.map((o) => `<button class="option"><span>${rich(o.text)}</span></button>`).join('')}
-          </div>
-          <div class="why" aria-live="polite"></div>
-        </div>`).join('')}
+      ${lesson.quiz.map((q, qi) => questionHtml(q, qi, lesson.quiz.length)).join('')}
     </section>
 
     <div class="finish">
@@ -363,57 +452,34 @@ function renderLesson(lesson) {
   function updateFinish() {
     const n = answers.filter((a) => a === null).length;
     // Уже пройденный урок можно перечитать и закрыть, не решая тест заново.
-    finish.disabled = n > 0 && !progress[lesson.id];
+    finish.disabled = n > 0 && !progress.items[lesson.id];
     left.textContent = finish.disabled
       ? `Осталось ответить на ${n} ${plural(n, 'вопрос', 'вопроса', 'вопросов')}`
       : '';
   }
 
   app.querySelectorAll('.question').forEach((box, qi) => {
-    const { options } = lesson.quiz[qi];
-    const buttons = [...box.querySelectorAll('.option')];
-    buttons.forEach((btn, oi) => {
-      btn.onclick = () => {
-        const picked = options[oi];
-        const right = options.find((o) => o.correct);
-        const ok = picked === right;
-        answers[qi] = ok;
-
-        buttons.forEach((b, i) => {
-          b.disabled = true;
-          if (options[i] === right) b.classList.add('right');
-        });
-        if (!ok) btn.classList.add('wrong');
-
-        box.querySelector('.why').innerHTML = ok
-          ? `<p><b class="good">Верно.</b> ${rich(picked.why)}</p>`
-          : `<p><b class="bad">Не совсем.</b> ${rich(picked.why)}</p>
-             <p><b class="good">Правильный ответ: ${rich(right.text)}.</b> ${rich(right.why)}</p>`;
-
-        haptic(ok ? 'success' : 'error');
-        updateFinish();
-      };
+    bindQuestion(box, lesson.quiz[qi], (ok) => {
+      answers[qi] = ok;
+      updateFinish();
     });
   });
 
   finish.onclick = () => {
     if (!answers.includes(null)) {
-      const score = answers.filter(Boolean).length;
-      const best = progress[lesson.id]?.score ?? 0;
-      progress[lesson.id] = { score: Math.min(Math.max(score, best), answers.length), total: answers.length, at: Date.now() };
-      saveProgress();
+      progress.set(lesson.id, { score: answers.filter(Boolean).length, total: answers.length });
     }
     go({ view: 'done', id: lesson.id });
   };
-  app.querySelector('[data-back]').onclick = goHome;
+  app.querySelector('[data-back]').onclick = goBack;
   updateFinish();
 }
 
 function renderDone(lesson) {
-  const { score, total } = progress[lesson.id];
+  const { score, total } = progress.items[lesson.id];
   const index = lessons.indexOf(lesson);
   // Сначала следующий непройденный урок по порядку, затем пропущенные в начале.
-  const next = [...lessons.slice(index + 1), ...lessons.slice(0, index)].find((l) => !progress[l.id]);
+  const next = [...lessons.slice(index + 1), ...lessons.slice(0, index)].find((l) => !progress.items[l.id]);
 
   app.innerHTML = `
     <section class="done">
@@ -435,37 +501,322 @@ function renderDone(lesson) {
     </section>`;
 
   if (next) app.querySelector('[data-next]').onclick = () => go({ view: 'lesson', id: next.id });
-  app.querySelector('[data-home]').onclick = goHome;
+  app.querySelector('[data-home]').onclick = goBack;
+}
+
+/* ---------- Экраны паттернов ---------- */
+
+const DIRECTIONS = { up: 'green', down: 'red', any: 'gold' };
+const cardById = (id) => patterns.cards.find((c) => c.id === id);
+const markOf = (id) => patternProgress.items[id]?.mark || 'none';
+const directionTag = (card) => `<span class="tag ${tone(DIRECTIONS[card.direction])}">${esc(card.tag)}</span>`;
+
+function renderPatterns() {
+  if (!patterns) {
+    app.innerHTML = `${tabsHtml('patterns')}
+      <h1 tabindex="-1">Паттерны</h1>
+      <p class="status">Не удалось загрузить карточки. Проверь интернет и открой раздел ещё раз.</p>`;
+    bindTabs();
+    return;
+  }
+
+  const { cards, quiz } = patterns;
+  const learned = cards.filter((c) => markOf(c.id) === 'learned').length;
+  const repeat = cards.filter((c) => markOf(c.id) === 'repeat').map((c) => c.id);
+  const next = cards.find((c) => markOf(c.id) === 'none');
+  const percent = Math.round((learned / cards.length) * 100);
+  const test = patternProgress.items[TEST_ID];
+  const touched = Object.keys(patternProgress.items).length > 0;
+  const STATUS = { learned: 'Изучено', repeat: 'На повтор', none: '' };
+
+  app.innerHTML = `
+    ${tabsHtml('patterns')}
+    <h1 tabindex="-1">${esc(patterns.title)}</h1>
+    <p class="lead">${esc(patterns.subtitle)}</p>
+
+    <section class="progress card">
+      <div class="progress-top">
+        <span>Изучено ${learned} из ${cards.length}</span>
+        <span>${percent}%</span>
+      </div>
+      ${progressBar(percent, 'Изучено карточек')}
+      <button class="btn" data-deck>${next && next !== cards[0] ? 'Продолжить карточки' : 'Листать карточки'}</button>
+      ${repeat.length ? `<button class="btn btn-soft" data-repeat>Повторить отмеченные: ${repeat.length}</button>` : ''}
+    </section>
+
+    <section class="test-card card">
+      <div>
+        <h2>Тест по паттернам</h2>
+        <p class="hint">${test ? `Лучший результат: ${test.score} из ${test.total}` : `${quiz.length} ${plural(quiz.length, 'вопрос', 'вопроса', 'вопросов')} с пояснениями`}</p>
+      </div>
+      <button class="btn btn-soft" data-test>${test ? 'Пройти ещё раз' : 'Начать тест'}</button>
+    </section>
+
+    <ol class="lessons card">
+      ${cards.map((c, i) => {
+        const mark = markOf(c.id);
+        return `<li><button class="lesson ${mark === 'learned' ? 'is-done' : mark === 'repeat' ? 'is-next' : ''}" data-card="${esc(c.id)}">
+          <span class="lesson-num" aria-hidden="true">${mark === 'learned' ? '✓' : mark === 'repeat' ? '↻' : i + 1}</span>
+          <span>
+            <span class="lesson-title">${esc(c.title)}</span>
+            <span class="lesson-meta">${esc(c.tag)}${STATUS[mark] ? `, ${STATUS[mark].toLowerCase()}` : ''}</span>
+          </span>
+        </button></li>`;
+      }).join('')}
+    </ol>
+
+    <p class="disclaimer">${esc(course.disclaimer)}</p>
+    ${touched ? '<button class="btn btn-plain reset" data-reset>Сбросить прогресс паттернов</button>' : ''}`;
+
+  bindTabs();
+  app.querySelector('[data-deck]').onclick = () => go({ view: 'card', id: (next || cards[0]).id });
+  app.querySelector('[data-test]').onclick = () => go({ view: 'test', q: 0, answers: [] });
+  const repeatBtn = app.querySelector('[data-repeat]');
+  if (repeatBtn) repeatBtn.onclick = () => go({ view: 'card', id: repeat[0], deck: repeat });
+  app.querySelectorAll('[data-card]').forEach((btn) => {
+    btn.onclick = () => go({ view: 'card', id: btn.dataset.card });
+  });
+  const reset = app.querySelector('[data-reset]');
+  if (reset) reset.onclick = async () => {
+    if (!(await ask('Сбросить отметки карточек и результат теста по паттернам? Прогресс курса останется.'))) return;
+    patternProgress.reset();
+    render();
+  };
+}
+
+/* Карточка. deck — выбранная подборка (по умолчанию все карточки),
+   from: 'test' — открыта из теста или его итогов, «Назад» вернёт туда же. */
+let slide = ''; // направление анимации при перелистывании
+
+function renderCard(card, { deck, from }) {
+  const ids = deck || patterns.cards.map((c) => c.id);
+  const index = ids.indexOf(card.id);
+  const isLast = index === ids.length - 1;
+  const backLabel = from === 'test' ? 'К тесту' : 'Все паттерны';
+  const nextLabel = !isLast ? 'Далее' : from === 'test' ? 'К тесту' : deck ? 'Готово' : 'К тесту';
+
+  app.innerHTML = `
+    <div class="deck-top">
+      <button class="back" data-back>‹ ${backLabel}</button>
+      <p class="counter">${index + 1} из ${ids.length}</p>
+    </div>
+    <article class="flash ${slide}">
+      <header>
+        ${directionTag(card)}
+        <h1 tabindex="-1">${esc(card.title)}</h1>
+      </header>
+      ${chartBlock({ ...card.chart, alt: `Схема: ${card.title}` })}
+      <section><h2>В чём логика</h2><p>${rich(card.logic)}</p></section>
+      <section class="flash-bad c-red"><h2>Ложный сигнал</h2><p>${rich(card.mistake)}</p></section>
+      <section class="flash-good c-green"><h2>Вывод</h2><p>${rich(card.takeaway)}</p></section>
+      <div class="marks" role="group" aria-label="Отметка карточки">
+        <button class="mark c-gold" data-mark="repeat">↻ На повтор</button>
+        <button class="mark c-green" data-mark="learned">✓ Изучено</button>
+      </div>
+    </article>
+    <div class="deck-nav">
+      <button class="btn btn-soft" data-prev ${index === 0 ? 'disabled' : ''}>Назад</button>
+      <button class="btn" data-next>${nextLabel}</button>
+    </div>`;
+  slide = '';
+
+  const marks = [...app.querySelectorAll('[data-mark]')];
+  const showMark = () => marks.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mark === markOf(card.id))));
+  marks.forEach((btn) => {
+    btn.onclick = () => {
+      // Повторное нажатие снимает отметку.
+      patternProgress.set(card.id, { mark: markOf(card.id) === btn.dataset.mark ? 'none' : btn.dataset.mark });
+      showMark();
+    };
+  });
+  showMark();
+
+  const move = (step) => {
+    const id = ids[index + step];
+    if (!id) return;
+    slide = step > 0 ? 'from-right' : 'from-left';
+    go({ ...history.state, id });
+  };
+  app.querySelector('[data-back]').onclick = goBack;
+  app.querySelector('[data-prev]').onclick = () => move(-1);
+  app.querySelector('[data-next]').onclick = () => {
+    if (!isLast) move(1);
+    else if (deck) goBack();
+    else go({ view: 'test', q: 0, answers: [] });
+  };
+  bindSwipe(app.querySelector('.flash'), move);
+}
+
+// Горизонтальный свайп. Вертикальную прокрутку оставляем браузеру (touch-action в стилях).
+function bindSwipe(el, move) {
+  let start = null;
+  el.addEventListener('touchstart', (e) => {
+    start = e.touches.length === 1 ? e.touches[0] : null;
+  }, { passive: true });
+  el.addEventListener('touchend', (e) => {
+    if (!start) return;
+    const dx = e.changedTouches[0].clientX - start.clientX;
+    const dy = e.changedTouches[0].clientY - start.clientY;
+    start = null;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) move(dx < 0 ? 1 : -1);
+  }, { passive: true });
+  el.addEventListener('touchcancel', () => { start = null; }, { passive: true });
+}
+
+document.addEventListener('keydown', (e) => {
+  if (history.state?.view !== 'card') return;
+  if (e.key === 'ArrowLeft') app.querySelector('[data-prev]:not(:disabled)')?.click();
+  // На последней карточке стрелка не должна неожиданно открывать тест.
+  if (e.key === 'ArrowRight' && app.querySelector('[data-next]')?.textContent === 'Далее') app.querySelector('[data-next]').click();
+});
+
+// Ответы лежат в history.state, поэтому не теряются при переходе к карточке и перезагрузке.
+function renderTest({ q: qi, answers }) {
+  const { quiz } = patterns;
+  const q = quiz[qi];
+  const card = cardById(q.card);
+  const isLast = qi === quiz.length - 1;
+  const chart = q.showChart ? chartBlock({ ...card.chart, labels: [], alt: 'График к вопросу' }) : '';
+
+  app.innerHTML = `
+    <button class="back" data-back>‹ Все паттерны</button>
+    <h1 tabindex="-1">Тест по паттернам</h1>
+    <div class="test-bar">${progressBar(Math.round((qi / quiz.length) * 100), 'Прогресс теста')}</div>
+    ${questionHtml(q, qi, quiz.length, chart)}
+    <div class="finish">
+      <button class="btn btn-soft" data-show hidden>Открыть карточку «${esc(card.title)}»</button>
+      <button class="btn" data-next disabled>${isLast ? 'Показать результат' : 'Следующий вопрос'}</button>
+    </div>`;
+
+  const box = app.querySelector('.question');
+  const next = app.querySelector('[data-next]');
+  const show = app.querySelector('[data-show]');
+  const answered = (ok) => {
+    next.disabled = false;
+    show.hidden = ok;
+  };
+
+  if (answers[qi] === undefined) {
+    bindQuestion(box, q, (ok, picked) => {
+      history.replaceState({ ...history.state, answers: [...answers, picked] }, '');
+      answered(ok);
+    });
+  } else {
+    answered(revealAnswer(box, q, answers[qi]));
+  }
+
+  app.querySelector('[data-back]').onclick = goBack;
+  show.onclick = () => go({ view: 'card', id: card.id, deck: [card.id], from: 'test' }, { push: true });
+  next.onclick = () => {
+    const all = history.state.answers;
+    if (!isLast) {
+      go({ view: 'test', q: qi + 1, answers: all });
+      return;
+    }
+    const score = quiz.filter((item, i) => item.options[all[i]].correct).length;
+    patternProgress.set(TEST_ID, { score, total: quiz.length });
+    go({ view: 'result', answers: all });
+  };
+}
+
+function renderResult({ answers }) {
+  const { quiz } = patterns;
+  const wrong = quiz.filter((q, i) => !q.options[answers[i]].correct);
+  const deck = [...new Set(wrong.map((q) => q.card))];
+
+  app.innerHTML = `
+    <section class="done done-test">
+      <h1 tabindex="-1">Тест пройден</h1>
+      <p class="score">${quiz.length - wrong.length}/${quiz.length}</p>
+      <p class="hint">${wrong.length ? 'Ниже карточки, которые стоит перечитать' : 'Все ответы верные'}</p>
+      ${wrong.length ? `
+        <ol class="lessons card">
+          ${deck.map((id) => `<li><button class="lesson" data-card="${esc(id)}">
+            <span class="lesson-num" aria-hidden="true">↻</span>
+            <span>
+              <span class="lesson-title">${esc(cardById(id).title)}</span>
+              <span class="lesson-meta">Открыть карточку</span>
+            </span>
+          </button></li>`).join('')}
+        </ol>
+        <button class="btn" data-mark-all>Отметить их «на повтор»</button>` : ''}
+      <button class="btn ${wrong.length ? 'btn-soft' : ''}" data-again>Пройти ещё раз</button>
+      <button class="btn btn-plain" data-back>Все паттерны</button>
+    </section>`;
+
+  app.querySelectorAll('[data-card]').forEach((btn) => {
+    btn.onclick = () => go({ view: 'card', id: btn.dataset.card, deck, from: 'test' }, { push: true });
+  });
+  const markAll = app.querySelector('[data-mark-all]');
+  if (markAll) markAll.onclick = () => {
+    deck.forEach((id) => patternProgress.set(id, { mark: 'repeat' }));
+    markAll.disabled = true;
+    markAll.textContent = 'Отмечено на повтор';
+  };
+  app.querySelector('[data-again]').onclick = () => go({ view: 'test', q: 0, answers: [] });
+  app.querySelector('[data-back]').onclick = goBack;
+}
+
+// Состояние могло сохраниться от старой версии карточек или теста, поэтому проверяем его.
+function patternScreen(state) {
+  if (!patterns) return null;
+  const { cards, quiz } = patterns;
+  if (state.view === 'card') {
+    const card = cards.find((c) => c.id === state.id);
+    const deckOk = !state.deck || (state.deck.includes(state.id) && state.deck.every(cardById));
+    return card && deckOk ? () => renderCard(card, state) : null;
+  }
+  const answersOk = (list, n) => Array.isArray(list) && list.length >= n && list.length <= quiz.length
+    && list.every((a, i) => quiz[i].options[a]);
+  if (state.view === 'test' && quiz[state.q] && answersOk(state.answers, state.q)) return () => renderTest(state);
+  if (state.view === 'result' && answersOk(state.answers, quiz.length)) return () => renderResult(state);
+  return null;
 }
 
 /* ---------- Навигация ----------
    Экран хранится в history.state, а не в адресе: в hash Telegram передаёт свои параметры.
-   В истории всегда максимум два шага (список → урок), поэтому «Назад» ведёт к списку. */
+   Внизу истории лежит раздел (null — курс, { tab: 'patterns' } — паттерны), над ним один экран.
+   Поэтому «Назад» ведёт в раздел. Исключение — карточка, открытая из теста (push): из неё
+   «Назад» возвращает в тест. */
 
-function go(state) {
-  if (history.state?.view) history.replaceState(state, '');
+const PATTERN_VIEWS = ['card', 'test', 'result'];
+
+function go(state, { push = false } = {}) {
+  if (history.state?.view && !push) history.replaceState(state, '');
   else history.pushState(state, '');
   render();
 }
 
-function goHome() {
-  if (!history.state?.view) return;
+function goBack() {
+  const view = history.state?.view;
+  if (!view) return;
   if (history.length > 1) {
     history.back(); // экран перерисует popstate
   } else {
-    // Вкладку восстановили сразу на уроке, и возвращаться в истории некуда.
-    history.replaceState(null, '');
+    // Вкладку восстановили сразу на внутреннем экране, и возвращаться в истории некуда.
+    history.replaceState(PATTERN_VIEWS.includes(view) ? { tab: 'patterns' } : null, '');
     render();
   }
 }
 
-function render() {
-  const { view, id } = history.state || {};
-  const lesson = lessons.find((l) => l.id === id);
-
-  if (lesson && view === 'done' && progress[id]) renderDone(lesson);
-  else if (lesson && view) renderLesson(lesson);
+function renderRoot() {
+  const { tab, view } = history.state || {};
+  if (tab === 'patterns' || PATTERN_VIEWS.includes(view)) renderPatterns();
   else renderHome();
+}
+
+function render() {
+  const state = history.state || {};
+  const { view, id } = state;
+
+  if (PATTERN_VIEWS.includes(view)) {
+    (patternScreen(state) || renderRoot)();
+  } else {
+    const lesson = lessons.find((l) => l.id === id);
+    if (lesson && view === 'done' && progress.items[id]) renderDone(lesson);
+    else if (lesson && view) renderLesson(lesson);
+    else renderRoot();
+  }
 
   window.scrollTo(0, 0);
   app.querySelector('h1').focus({ preventScroll: true });
@@ -521,7 +872,7 @@ function connectTelegram() {
     tg.onEvent('themeChanged', applyTheme);
     if (supports('6.1')) {
       document.documentElement.classList.add('in-telegram');
-      tg.BackButton.onClick(goHome);
+      tg.BackButton.onClick(goBack);
     }
     tg.ready();
     tg.expand();
@@ -537,12 +888,22 @@ function connectTelegram() {
 
 /* ---------- Запуск ---------- */
 
+async function loadJson(name) {
+  const response = await fetch(new URL(name, import.meta.url), { cache: 'no-cache' });
+  if (!response.ok) throw new Error(`${name}: HTTP ${response.status}`);
+  return response.json();
+}
+
 async function start() {
   connectTelegram();
   try {
-    const response = await fetch(new URL('./lessons.json', import.meta.url), { cache: 'no-cache' });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    ({ course, lessons } = await response.json());
+    // Без карточек курс всё равно должен открыться, поэтому их ошибку обрабатываем отдельно.
+    const patternsLoading = loadJson('./patterns.json').catch((error) => {
+      console.warn(error);
+      return null;
+    });
+    ({ course, lessons } = await loadJson('./lessons.json'));
+    patterns = await patternsLoading;
     document.title = course.title;
     window.addEventListener('popstate', render);
     render();

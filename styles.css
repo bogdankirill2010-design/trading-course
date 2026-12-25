@@ -39,6 +39,7 @@ body {
   overflow-wrap: break-word;
 }
 #app {
+  overflow-x: clip; /* анимация карточек не должна давать горизонтальную прокрутку */
   max-width: 560px;
   margin: 0 auto;
   /* Вырез экрана (env или --tg-safe-area) и кнопки Telegram поверх страницы (--tg-content-safe-area) */
@@ -233,6 +234,54 @@ button { font: inherit; color: inherit; cursor: pointer; -webkit-tap-highlight-c
 .done .next { margin: 32px 0 12px; padding: 16px; text-align: left; }
 .done .next h2 { margin: 2px 0 14px; }
 
-@media (prefers-reduced-motion: no-preference) {
-  .btn, .option, .lesson { transition: background-color .15s, border-color .15s; }
+/* Разделы */
+.tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-bottom: 22px; padding: 4px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); }
+.tab { min-height: 42px; border: 0; border-radius: 10px; background: none; color: var(--hint); font-weight: 600; }
+.tab[aria-current] { background: var(--fill); color: var(--text); }
+
+/* Паттерны */
+.btn-soft { background: var(--fill); color: var(--text); }
+.btn[hidden] { display: none; }
+.progress .btn + .btn { margin-top: 10px; }
+.test-card { margin: -8px 0 24px; padding: 16px; }
+.test-card .btn { margin-top: 14px; }
+.deck-top { display: flex; align-items: center; justify-content: space-between; min-height: 32px; margin-bottom: 8px; }
+.deck-top .back { margin-bottom: -8px; }
+.counter { margin-left: auto; color: var(--hint); font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.flash { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; touch-action: pan-y; }
+.flash h1 { margin-top: 8px; }
+.flash h2 { margin-bottom: 4px; font-size: 16px; }
+.flash section { padding: 12px 16px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); color: var(--body); line-height: 1.45; }
+.flash section b { color: var(--text); }
+.flash .flash-bad, .flash .flash-good { background: color-mix(in srgb, var(--c) 8%, var(--bg)); }
+.flash-bad h2, .flash-good h2 { color: var(--c); }
+.tag { display: inline-block; padding: 3px 10px; border-radius: 8px; background: color-mix(in srgb, var(--c) 14%, transparent); font-size: 14px; font-weight: 600; }
+.marks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.mark { min-height: 48px; padding: 10px 8px; border: 1px solid var(--border); border-radius: 12px; background: none; color: var(--hint); font-weight: 600; }
+.mark[aria-pressed="true"] { border-color: var(--c); background: color-mix(in srgb, var(--c) 14%, transparent); color: var(--c); }
+/* Кнопки перелистывания всегда под рукой, даже если карточка длиннее экрана */
+.deck-nav {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  grid-template-columns: 1fr 2fr;
+  gap: 8px;
+  margin: 12px -16px calc(-32px - var(--inset-bottom));
+  padding: 12px 16px calc(12px + var(--inset-bottom));
+  border-top: 1px solid var(--border);
+  background: var(--bg);
 }
+.test-bar { margin: 14px 0 16px; }
+.question .chart { margin-bottom: 14px; padding: 0; border: 0; }
+.finish .btn + .btn { margin-top: 10px; }
+.done-test { padding-top: 5vh; }
+.done-test .lessons { margin: 22px 0 16px; }
+.done-test .btn + .btn { margin-top: 10px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .btn, .option, .lesson, .tab, .mark { transition: background-color .15s, border-color .15s; }
+  .from-right { animation: slide-right .2s ease-out; }
+  .from-left { animation: slide-left .2s ease-out; }
+}
+@keyframes slide-right { from { opacity: 0; transform: translateX(28px); } }
+@keyframes slide-left { from { opacity: 0; transform: translateX(-28px); } }
