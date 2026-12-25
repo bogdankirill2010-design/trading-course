@@ -197,6 +197,11 @@ button { font: inherit; color: inherit; cursor: pointer; -webkit-tap-highlight-c
 .level { stroke: var(--c); stroke-width: 1.5; stroke-dasharray: 5 4; }
 .chart .level-text { fill: var(--c); }
 
+/* Подсказка с переходом */
+.link-block { padding: 14px 16px 16px; border-color: color-mix(in srgb, var(--green) 40%, transparent); background: color-mix(in srgb, var(--green) 7%, var(--bg)); }
+.link-block .visual-title { margin-bottom: 4px; font-size: 16px; }
+.link-block .btn { margin-top: 14px; }
+
 /* Тест */
 .quiz { margin-top: 32px; }
 .question { margin-top: 12px; padding: 16px; }

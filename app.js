@@ -198,6 +198,7 @@ const BLOCKS = {
   steps: stepsBlock,
   table: tableBlock,
   compare: compareBlock,
+  link: linkBlock,
 };
 
 const renderBlocks = (blocks = []) => blocks.map((b) => (BLOCKS[b.type] ? BLOCKS[b.type](b) : '')).join('');
@@ -242,6 +243,15 @@ function compareBlock(b) {
   return `<div class="compare card">
     <div class="c-red"><p class="compare-label">✕ Частая ошибка</p><p>${rich(b.bad)}</p></div>
     <div class="c-green"><p class="compare-label">✓ Как лучше</p><p>${rich(b.good)}</p></div>
+  </div>`;
+}
+
+// Подсказка с кнопкой перехода на другую вкладку или в раздел.
+function linkBlock(b) {
+  return `<div class="link-block card">
+    <p class="visual-title">${rich(b.title)}</p>
+    <p>${rich(b.text)}</p>
+    <button class="btn" data-goto="${esc(b.tab)}">${esc(b.button)}</button>
   </div>`;
 }
 
@@ -538,6 +548,13 @@ function renderLesson(lesson) {
     }
     go({ view: 'done', id: lesson.id, from });
   };
+  app.querySelectorAll('[data-goto]').forEach((btn) => {
+    btn.onclick = () => {
+      // Запоминаем место в уроке: «Назад» вернёт сюда же.
+      history.replaceState({ ...history.state, scroll: window.scrollY }, '');
+      go({ tab: btn.dataset.goto, fromLesson: true }, { push: true });
+    };
+  });
   app.querySelector('[data-back]').onclick = goBack;
   updateFinish();
 }
@@ -600,6 +617,7 @@ function renderPatterns() {
 
   app.innerHTML = `
     ${headerHtml('patterns')}
+    ${history.state?.fromLesson ? '<button class="back" data-back>‹ Вернуться к уроку</button>' : ''}
     <h1 tabindex="-1">${esc(patterns.title)}</h1>
     <p class="lead">${esc(patterns.subtitle)}</p>
 
@@ -638,6 +656,8 @@ function renderPatterns() {
     ${touched ? '<button class="btn btn-plain reset" data-reset>Сбросить прогресс паттернов</button>' : ''}`;
 
   bindHeader();
+  const back = app.querySelector('[data-back]');
+  if (back) back.onclick = goBack;
   app.querySelector('[data-deck]').onclick = () => go({ view: 'card', id: (next || cards[0]).id });
   app.querySelector('[data-test]').onclick = () => go({ view: 'test', q: 0, answers: [] });
   const repeatBtn = app.querySelector('[data-repeat]');
@@ -1049,7 +1069,8 @@ function renderTools() {
    Экран хранится в history.state, а не в адресе: в hash Telegram передаёт свои параметры.
    Внизу истории лежит раздел (null — курс, { tab } — остальные), над ним один экран.
    Поэтому «Назад» ведёт в раздел. Исключение — карточка, открытая из теста (push): из неё
-   «Назад» возвращает в тест. */
+   «Назад» возвращает в тест. Вторая — вкладка, открытая кнопкой из урока (fromLesson):
+   из неё «Назад» возвращает в урок. */
 
 const PATTERN_VIEWS = ['card', 'test', 'result'];
 
@@ -1059,13 +1080,15 @@ function go(state, { push = false } = {}) {
   render();
 }
 
+const canGoBack = () => Boolean(history.state?.view || history.state?.fromLesson);
+
 function goBack() {
   if (menu.open) {
     menu.close();
     return;
   }
-  const view = history.state?.view;
-  if (!view) return;
+  if (!canGoBack()) return;
+  const { view } = history.state;
   if (history.length > 1) {
     history.back(); // экран перерисует popstate
   } else {
@@ -1097,7 +1120,7 @@ function render() {
     else renderRoot();
   }
 
-  window.scrollTo(0, (!view && state.scroll) || 0);
+  window.scrollTo(0, state.scroll || 0);
   app.querySelector('h1').focus({ preventScroll: true });
   syncBackButton();
 }
@@ -1108,7 +1131,7 @@ const supports = (version) => Boolean(tg?.isVersionAtLeast(version));
 
 function syncBackButton() {
   if (!supports('6.1')) return;
-  if (history.state?.view || menu.open) tg.BackButton.show();
+  if (canGoBack() || menu.open) tg.BackButton.show();
   else tg.BackButton.hide();
 }
 
