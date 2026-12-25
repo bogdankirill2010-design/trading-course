@@ -102,8 +102,8 @@ function createStore({ localKey, resetKey, cloudKey, field }) {
         if (!sameProgress(merged, store)) {
           Object.assign(store, merged);
           saveLocal();
-          // Открытый урок или тест не перерисовываем, чтобы не потерять ответы.
-          if (lessons.length && !history.state?.view) renderRoot();
+          // Открытый урок, тест и калькулятор не перерисовываем, чтобы не потерять ввод.
+          if (lessons.length && !history.state?.view && history.state?.tab !== 'tools') renderRoot();
         }
         if (!sameProgress(merged, cloud)) {
           await cloudCall('setItem', cloudKey, JSON.stringify({ resetAt: merged.resetAt, [field]: merged.items }));
@@ -345,20 +345,83 @@ function bindQuestion(box, q, onAnswer) {
 
 /* ---------- Экраны курса ---------- */
 
-const tabsHtml = (active) => `
-  <nav class="tabs" aria-label="Разделы">
-    ${[['course', 'Курс'], ['patterns', 'Паттерны']].map(([id, name]) => `
-      <button class="tab" data-tab="${id}"${id === active ? ' aria-current="page"' : ''}>${name}</button>`).join('')}
-  </nav>`;
+/* ---------- Шапка: меню разделов и вкладки ----------
+   Раздел хранится в history.state.tab, для основного курса состояние пустое (null). */
 
-function bindTabs() {
+const sectionState = (id) => (id === 'course' ? null : { tab: id });
+
+function openSection(id) {
+  history.replaceState(sectionState(id), '');
+  render();
+}
+
+// tabs — активная вкладка. В «Инструментах» вкладок нет, там только кнопка меню.
+const headerHtml = (tabs) => `
+  <header class="topbar">
+    <button class="menu-btn" data-menu aria-label="Меню разделов" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
+    ${tabs ? `<nav class="tabs" aria-label="Вкладки курса">
+      ${[['course', 'Курс'], ['patterns', 'Паттерны']].map(([id, name]) => `
+        <button class="tab" data-tab="${id}"${id === tabs ? ' aria-current="page"' : ''}>${name}</button>`).join('')}
+    </nav>` : ''}
+  </header>`;
+
+function bindHeader() {
+  app.querySelector('[data-menu]').onclick = openMenu;
   app.querySelectorAll('[data-tab]').forEach((btn) => {
     btn.onclick = () => {
-      if (btn.hasAttribute('aria-current')) return;
-      history.replaceState(btn.dataset.tab === 'patterns' ? { tab: 'patterns' } : null, '');
-      render();
+      if (!btn.hasAttribute('aria-current')) openSection(btn.dataset.tab);
     };
   });
+}
+
+// Меню лежит вне #app, чтобы перерисовка экрана после синхронизации его не закрывала.
+const menu = document.createElement('dialog');
+menu.className = 'menu';
+menu.setAttribute('aria-label', 'Меню разделов');
+document.body.append(menu);
+menu.addEventListener('close', () => syncBackButton());
+menu.addEventListener('click', (e) => {
+  if (e.target === menu) menu.close(); // нажали на затемнение
+});
+
+function openMenu() {
+  const current = history.state?.tab || 'course';
+  const passed = lessons.filter((l) => progress.items[l.id]).length;
+  const learned = patterns?.cards.filter((c) => markOf(c.id) === 'learned').length;
+  const sections = [
+    ['course', 'Основной курс', `Пройдено ${passed} из ${lessons.length}`],
+    ['patterns', 'Паттерны', patterns ? `Изучено ${learned} из ${patterns.cards.length}` : 'Карточки и тест'],
+    ['tools', 'Инструменты', 'Калькулятор риска'],
+  ];
+
+  menu.innerHTML = `
+    <div class="menu-body">
+      <div class="menu-head">
+        <p>Разделы</p>
+        <button class="menu-btn" data-close aria-label="Закрыть меню">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <nav aria-label="Разделы">
+        ${sections.map(([id, name, note]) => `
+          <button class="menu-item" data-section="${id}"${id === current ? ' aria-current="page"' : ''}>
+            <span>${name}</span>
+            <span class="hint">${note}</span>
+          </button>`).join('')}
+      </nav>
+    </div>`;
+
+  menu.querySelector('[data-close]').onclick = () => menu.close();
+  menu.querySelectorAll('[data-section]').forEach((btn) => {
+    btn.onclick = () => {
+      menu.close();
+      if (btn.dataset.section !== current) openSection(btn.dataset.section);
+    };
+  });
+  menu.showModal();
+  syncBackButton();
 }
 
 const progressBar = (percent, label) => `
@@ -372,7 +435,7 @@ function renderHome() {
   const next = lessons.find((l) => !progress.items[l.id]);
 
   app.innerHTML = `
-    ${tabsHtml('course')}
+    ${headerHtml('course')}
     <h1 tabindex="-1">${esc(course.title)}</h1>
     <p class="lead">${esc(course.subtitle)}</p>
 
@@ -402,7 +465,7 @@ function renderHome() {
     <p class="disclaimer">${esc(course.disclaimer)}</p>
     ${doneCount ? '<button class="btn btn-plain reset" data-reset>Сбросить прогресс</button>' : ''}`;
 
-  bindTabs();
+  bindHeader();
   app.querySelectorAll('[data-open]').forEach((btn) => {
     btn.onclick = () => go({ view: 'lesson', id: btn.dataset.open });
   });
@@ -513,10 +576,10 @@ const directionTag = (card) => `<span class="tag ${tone(DIRECTIONS[card.directio
 
 function renderPatterns() {
   if (!patterns) {
-    app.innerHTML = `${tabsHtml('patterns')}
+    app.innerHTML = `${headerHtml('patterns')}
       <h1 tabindex="-1">Паттерны</h1>
       <p class="status">Не удалось загрузить карточки. Проверь интернет и открой раздел ещё раз.</p>`;
-    bindTabs();
+    bindHeader();
     return;
   }
 
@@ -530,7 +593,7 @@ function renderPatterns() {
   const STATUS = { learned: 'Изучено', repeat: 'На повтор', none: '' };
 
   app.innerHTML = `
-    ${tabsHtml('patterns')}
+    ${headerHtml('patterns')}
     <h1 tabindex="-1">${esc(patterns.title)}</h1>
     <p class="lead">${esc(patterns.subtitle)}</p>
 
@@ -568,7 +631,7 @@ function renderPatterns() {
     <p class="disclaimer">${esc(course.disclaimer)}</p>
     ${touched ? '<button class="btn btn-plain reset" data-reset>Сбросить прогресс паттернов</button>' : ''}`;
 
-  bindTabs();
+  bindHeader();
   app.querySelector('[data-deck]').onclick = () => go({ view: 'card', id: (next || cards[0]).id });
   app.querySelector('[data-test]').onclick = () => go({ view: 'test', q: 0, answers: [] });
   const repeatBtn = app.querySelector('[data-repeat]');
@@ -773,9 +836,131 @@ function patternScreen(state) {
   return null;
 }
 
+/* ---------- Инструменты: калькулятор риска ---------- */
+
+const CALC_KEY = 'trading-course:calc'; // только на устройстве: это черновик, а не прогресс
+const CALC_FIELDS = [
+  { id: 'deposit', label: 'Депозит, $', value: '1000' },
+  { id: 'risk', label: 'Риск на сделку, %', value: '1' },
+  { id: 'entry', label: 'Цена входа, $', value: '100' },
+  { id: 'stop', label: 'Стоп-лосс, $', value: '95' },
+  { id: 'leverage', label: 'Плечо, x', value: '1' },
+];
+
+// Понимает и «0,5», и «0.5», и пробелы между разрядами.
+const toNumber = (text) => {
+  const clean = String(text).replace(/\s/g, '').replace(',', '.');
+  return /^\d*\.?\d+$|^\d+\.$/.test(clean) ? Number(clean) : NaN;
+};
+const num = (value, digits = 2) => value.toLocaleString('ru-RU', { maximumFractionDigits: digits });
+const price = (value) => `$${num(value)}`;
+// У дешёвых монет и дробных количеств важны значащие цифры, а не два знака после запятой.
+const amount = (value) => value.toLocaleString('ru-RU', value >= 100 ? { maximumFractionDigits: 2 } : { maximumSignificantDigits: 4 });
+
+function calcRisk({ deposit, risk, entry, stop, leverage }) {
+  if (![deposit, risk, entry, stop, leverage].every((n) => Number.isFinite(n) && n > 0)) {
+    return { error: 'Заполни все поля числами больше нуля.' };
+  }
+  if (risk > 100) return { error: 'Риск не может быть больше 100% депозита.' };
+  if (leverage < 1) return { error: 'Плечо не может быть меньше 1. Без плеча поставь 1.' };
+  if (entry === stop) return { error: 'Стоп-лосс должен отличаться от цены входа.' };
+
+  const loss = deposit * (risk / 100);
+  const distance = Math.abs(entry - stop) / entry;
+  const position = loss / distance;
+  return {
+    side: stop < entry ? 'Лонг' : 'Шорт',
+    loss,
+    distance,
+    position,
+    quantity: position / entry,
+    margin: position / leverage,
+    // Небольшой допуск, чтобы погрешность дробей не давала ложных предупреждений.
+    notEnough: position / leverage > deposit * (1 + 1e-9),
+    needLeverage: Math.ceil(position / deposit - 1e-9),
+    liquidatedFirst: 1 / leverage <= distance * (1 + 1e-9),
+  };
+}
+
+function calcResultHtml(values) {
+  const r = calcRisk(values);
+  if (r.error) return `<p class="calc-error">${r.error}</p>`;
+
+  const warnings = [];
+  if (r.liquidatedFirst) {
+    warnings.push(['red', `При плече x${num(values.leverage)} ликвидация сработает раньше стопа. Уменьши плечо или поставь стоп ближе.`]);
+  }
+  if (r.notEnough) {
+    warnings.push(['red', `Депозита не хватит на такую позицию: нужно плечо не меньше x${num(r.needLeverage)}. Безопаснее уменьшить риск или поставить стоп дальше.`]);
+  }
+  if (values.risk > 2) {
+    warnings.push(['gold', 'Риск больше 2% депозита. Серия неудач при таком риске быстро съедает счёт.']);
+  }
+
+  return `
+    ${tableBlock({
+      items: [
+        { text: 'Направление', value: r.side, color: r.side === 'Лонг' ? 'green' : 'red' },
+        { text: 'Потеряешь по стопу', value: price(r.loss), color: 'red' },
+        { text: 'Расстояние до стопа', value: `${num(r.distance * 100)}%` },
+        { text: 'Количество монет', value: amount(r.quantity) },
+        { text: 'Нужно своих денег', value: price(r.margin) },
+      ],
+      result: { text: 'Размер позиции', value: price(r.position), color: 'gold' },
+    })}
+    ${warnings.map(([color, text]) => `<p class="calc-warning c-${color}">${text}</p>`).join('')}`;
+}
+
+function renderTools() {
+  let saved = {};
+  try {
+    saved = parse(localStorage.getItem(CALC_KEY)) || {};
+  } catch {
+    // Хранилище недоступно: начнём с примера.
+  }
+
+  app.innerHTML = `
+    ${headerHtml()}
+    <h1 tabindex="-1">Инструменты</h1>
+    <p class="lead">Калькулятор риска посчитает размер сделки по правилу из урока 2.</p>
+
+    <form class="calc card" novalidate>
+      ${CALC_FIELDS.map((f) => `
+        <label class="field">
+          <span>${f.label}</span>
+          <input name="${f.id}" inputmode="decimal" autocomplete="off" maxlength="16"
+            value="${esc(typeof saved[f.id] === 'string' ? saved[f.id] : f.value)}">
+        </label>`).join('')}
+    </form>
+    <div class="calc-result" aria-live="polite"></div>
+    <p class="disclaimer">Расчёт без комиссий, фандинга и проскальзывания, ликвидация примерная. ${esc(course.disclaimer)}</p>`;
+
+  bindHeader();
+  const form = app.querySelector('.calc');
+  const update = () => {
+    const raw = Object.fromEntries(new FormData(form));
+    const values = Object.fromEntries(Object.entries(raw).map(([id, text]) => [id, toNumber(text)]));
+    app.querySelector('.calc-result').innerHTML = calcResultHtml(values);
+    return raw;
+  };
+  form.oninput = () => {
+    const raw = update();
+    try {
+      localStorage.setItem(CALC_KEY, JSON.stringify(raw));
+    } catch {
+      // Не сохранилось — не страшно, расчёт уже на экране.
+    }
+  };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    document.activeElement?.blur(); // «Готово» на клавиатуре телефона прячет её
+  };
+  update();
+}
+
 /* ---------- Навигация ----------
    Экран хранится в history.state, а не в адресе: в hash Telegram передаёт свои параметры.
-   Внизу истории лежит раздел (null — курс, { tab: 'patterns' } — паттерны), над ним один экран.
+   Внизу истории лежит раздел (null — курс, { tab } — остальные), над ним один экран.
    Поэтому «Назад» ведёт в раздел. Исключение — карточка, открытая из теста (push): из неё
    «Назад» возвращает в тест. */
 
@@ -788,6 +973,10 @@ function go(state, { push = false } = {}) {
 }
 
 function goBack() {
+  if (menu.open) {
+    menu.close();
+    return;
+  }
   const view = history.state?.view;
   if (!view) return;
   if (history.length > 1) {
@@ -801,11 +990,13 @@ function goBack() {
 
 function renderRoot() {
   const { tab, view } = history.state || {};
-  if (tab === 'patterns' || PATTERN_VIEWS.includes(view)) renderPatterns();
+  if (tab === 'tools') renderTools();
+  else if (tab === 'patterns' || PATTERN_VIEWS.includes(view)) renderPatterns();
   else renderHome();
 }
 
 function render() {
+  if (menu.open) menu.close();
   const state = history.state || {};
   const { view, id } = state;
 
@@ -829,7 +1020,7 @@ const supports = (version) => Boolean(tg?.isVersionAtLeast(version));
 
 function syncBackButton() {
   if (!supports('6.1')) return;
-  if (history.state?.view) tg.BackButton.show();
+  if (history.state?.view || menu.open) tg.BackButton.show();
   else tg.BackButton.hide();
 }
 

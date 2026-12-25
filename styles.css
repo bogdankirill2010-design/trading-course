@@ -14,6 +14,9 @@
   --red: #f0716a;
   --button: #0d7d63;
   --button-text: #ffffff;
+  /* Вырез экрана (env или --tg-safe-area) и кнопки Telegram поверх страницы (--tg-content-safe-area) */
+  --inset-top: calc(max(env(safe-area-inset-top, 0px), var(--tg-safe-area-inset-top, 0px)) + var(--tg-content-safe-area-inset-top, 0px));
+  --inset-bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--tg-safe-area-inset-bottom, 0px)) + var(--tg-content-safe-area-inset-bottom, 0px));
 }
 :root[data-theme="light"] {
   color-scheme: light;
@@ -42,9 +45,6 @@ body {
   overflow-x: clip; /* анимация карточек не должна давать горизонтальную прокрутку */
   max-width: 560px;
   margin: 0 auto;
-  /* Вырез экрана (env или --tg-safe-area) и кнопки Telegram поверх страницы (--tg-content-safe-area) */
-  --inset-top: calc(max(env(safe-area-inset-top, 0px), var(--tg-safe-area-inset-top, 0px)) + var(--tg-content-safe-area-inset-top, 0px));
-  --inset-bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--tg-safe-area-inset-bottom, 0px)) + var(--tg-content-safe-area-inset-bottom, 0px));
   padding: calc(20px + var(--inset-top)) max(16px, env(safe-area-inset-right, 0px)) calc(32px + var(--inset-bottom)) max(16px, env(safe-area-inset-left, 0px));
 }
 h1, h2, h3, p, ul, ol, figure { margin: 0; }
@@ -234,8 +234,33 @@ button { font: inherit; color: inherit; cursor: pointer; -webkit-tap-highlight-c
 .done .next { margin: 32px 0 12px; padding: 16px; text-align: left; }
 .done .next h2 { margin: 2px 0 14px; }
 
-/* Разделы */
-.tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-bottom: 22px; padding: 4px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); }
+/* Шапка и меню разделов */
+.topbar { display: flex; align-items: center; gap: 8px; margin-bottom: 22px; }
+.menu-btn { display: grid; place-items: center; flex: none; width: 48px; height: 52px; padding: 0; border: 1px solid var(--border); border-radius: 14px; background: var(--card); color: var(--text); }
+.menu-btn svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.menu-btn:active, .menu-item:active { background: var(--fill); }
+.menu { width: min(304px, 86vw); max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border: 0; border-right: 1px solid var(--border); background: var(--bg); color: var(--text); }
+.menu::backdrop { background: rgb(0 0 0 / .6); }
+html:has(.menu[open]) { overflow: hidden; }
+.menu-body { padding: calc(20px + var(--inset-top)) 16px calc(20px + var(--inset-bottom)) max(16px, env(safe-area-inset-left, 0px)); }
+.menu-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; font-size: 20px; font-weight: 700; }
+.menu-item { display: block; width: 100%; margin-bottom: 8px; padding: 13px 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); text-align: left; font-weight: 600; }
+.menu-item span { display: block; }
+.menu-item .hint { margin-top: 2px; font-weight: 400; }
+.menu-item[aria-current] { border-color: var(--green); }
+
+/* Калькулятор */
+.calc { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 12px; margin-top: 20px; padding: 16px; }
+.field { display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; }
+.field span { color: var(--hint); font-size: 14px; line-height: 1.3; }
+.field input { width: 100%; min-height: 48px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--text); font: inherit; font-variant-numeric: tabular-nums; }
+.field input:focus { outline: none; border-color: var(--green); }
+.calc-result { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 12px; color: var(--body); }
+.calc-error { padding: 14px 16px; color: var(--hint); }
+.calc-warning { padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--c) 35%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--c) 9%, transparent); font-size: 15px; line-height: 1.4; }
+
+/* Вкладки */
+.tabs { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); }
 .tab { min-height: 42px; border: 0; border-radius: 10px; background: none; color: var(--hint); font-weight: 600; }
 .tab[aria-current] { background: var(--fill); color: var(--text); }
 
@@ -280,8 +305,10 @@ button { font: inherit; color: inherit; cursor: pointer; -webkit-tap-highlight-c
 
 @media (prefers-reduced-motion: no-preference) {
   .btn, .option, .lesson, .tab, .mark { transition: background-color .15s, border-color .15s; }
+  .menu[open] { animation: menu-in .2s ease-out; }
   .from-right { animation: slide-right .2s ease-out; }
   .from-left { animation: slide-left .2s ease-out; }
 }
 @keyframes slide-right { from { opacity: 0; transform: translateX(28px); } }
 @keyframes slide-left { from { opacity: 0; transform: translateX(-28px); } }
+@keyframes menu-in { from { transform: translateX(-100%); } }
