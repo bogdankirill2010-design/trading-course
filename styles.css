@@ -1,0 +1,238 @@
+/* По умолчанию чёрная тема, в том числе в тёмном Telegram.
+   Если в Telegram включена светлая тема, фон и текст берутся из неё. */
+:root {
+  color-scheme: dark;
+  --bg: #0a0a0a;
+  --card: #151515;
+  --border: #272726;
+  --text: #f4f2ed;
+  --body: #cfccc5;
+  --hint: #97938b;
+  --fill: #2a2a29;
+  --green: #2fc29b;
+  --gold: #e6b450;
+  --red: #f0716a;
+  --button: #0d7d63;
+  --button-text: #ffffff;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: var(--tg-theme-secondary-bg-color, #f1f1ef);
+  --card: var(--tg-theme-section-bg-color, var(--tg-theme-bg-color, #ffffff));
+  --border: color-mix(in srgb, var(--text) 12%, transparent);
+  --text: var(--tg-theme-text-color, #141413);
+  --body: color-mix(in srgb, var(--text) 84%, var(--card));
+  --hint: var(--tg-theme-subtitle-text-color, var(--tg-theme-hint-color, #6d6a64));
+  --fill: color-mix(in srgb, var(--text) 10%, transparent);
+  --green: #0b7a60;
+  --gold: #8a5d00;
+  --red: #c23a34;
+}
+
+* { box-sizing: border-box; }
+html { background: var(--bg); -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  overflow-wrap: break-word;
+}
+#app {
+  max-width: 560px;
+  margin: 0 auto;
+  /* Вырез экрана (env или --tg-safe-area) и кнопки Telegram поверх страницы (--tg-content-safe-area) */
+  --inset-top: calc(max(env(safe-area-inset-top, 0px), var(--tg-safe-area-inset-top, 0px)) + var(--tg-content-safe-area-inset-top, 0px));
+  --inset-bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--tg-safe-area-inset-bottom, 0px)) + var(--tg-content-safe-area-inset-bottom, 0px));
+  padding: calc(20px + var(--inset-top)) max(16px, env(safe-area-inset-right, 0px)) calc(32px + var(--inset-bottom)) max(16px, env(safe-area-inset-left, 0px));
+}
+h1, h2, h3, p, ul, ol, figure { margin: 0; }
+h1 { font-size: 26px; line-height: 1.2; font-weight: 700; text-wrap: balance; }
+h1:focus { outline: none; }
+h2 { font-size: 19px; line-height: 1.3; font-weight: 650; }
+button { font: inherit; color: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.hint { color: var(--hint); font-size: 14px; }
+.status { padding: 40px 8px; text-align: center; color: var(--hint); }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; }
+
+/* Кнопки */
+.btn {
+  display: block;
+  width: 100%;
+  min-height: 50px;
+  padding: 12px 16px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--button);
+  color: var(--button-text);
+  font-weight: 600;
+}
+.btn:active { opacity: .85; }
+.btn:disabled { background: var(--fill); color: var(--hint); cursor: default; opacity: 1; }
+.btn-plain { background: none; color: var(--gold); font-weight: 500; }
+
+/* Главный экран */
+.lead { margin-top: 8px; color: var(--hint); }
+.progress { margin: 20px 0 24px; padding: 16px; }
+.progress-top { display: flex; justify-content: space-between; margin-bottom: 10px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.bar { height: 8px; border-radius: 4px; background: var(--fill); overflow: hidden; }
+.bar span { display: block; height: 100%; border-radius: 4px; background: var(--green); }
+.progress .btn { margin-top: 16px; }
+
+.lessons { list-style: none; padding: 0; overflow: hidden; }
+.lessons li + li .lesson::before {
+  content: "";
+  position: absolute;
+  top: 0; right: 0; left: 60px;
+  border-top: 1px solid var(--border);
+}
+.lesson {
+  position: relative;
+  display: grid;
+  grid-template-columns: 32px 1fr;
+  gap: 12px;
+  width: 100%;
+  padding: 14px 16px;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.lesson:active { background: var(--fill); }
+.lesson:focus-visible { outline-offset: -3px; border-radius: 14px; }
+@media (hover: hover) { .lesson:hover { background: color-mix(in srgb, var(--text) 5%, transparent); } }
+.lesson-num {
+  display: grid;
+  place-items: center;
+  width: 32px; height: 32px;
+  border-radius: 50%;
+  background: var(--fill);
+  font-size: 15px;
+  font-weight: 600;
+}
+.is-next .lesson-num { background: none; box-shadow: inset 0 0 0 1.5px var(--gold); color: var(--gold); }
+.is-done .lesson-num { background: var(--green); color: var(--card); }
+.lesson-title { display: block; font-weight: 600; line-height: 1.35; }
+.lesson-sum { display: block; margin: 3px 0 5px; color: var(--hint); font-size: 14px; line-height: 1.4; }
+.lesson-meta { font-size: 13px; color: var(--hint); }
+.is-done .lesson-meta { color: var(--green); }
+.disclaimer { margin: 20px 4px 0; color: var(--hint); font-size: 13px; line-height: 1.45; }
+.reset { margin-top: 8px; font-size: 14px; }
+
+/* Урок */
+.back { margin: -8px 0 8px -8px; padding: 10px 8px; border: 0; background: none; color: var(--gold); }
+.in-telegram .back { display: none; } /* внутри Telegram есть своя кнопка «Назад» */
+.lesson-head .hint { margin-top: 8px; }
+.content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 20px; color: var(--body); }
+.content h2 { margin-top: 16px; color: var(--text); }
+
+/* Акценты в тексте: **важно**, ==термин==, __правило__ */
+.content b, .example b, .question b { color: var(--text); font-weight: 650; }
+.term { background: none; color: var(--gold); font-weight: 600; }
+.rule {
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: var(--green);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+  text-decoration-skip-ink: none;
+}
+.content ul { display: grid; gap: 8px; padding-left: 20px; }
+.content li::marker { color: var(--hint); }
+.note { padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--gold) 32%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--gold) 8%, transparent); font-size: 15px; }
+.note .note-label { color: var(--gold); }
+.example { margin-top: 28px; padding: 16px; }
+.example .label { color: var(--gold); font-size: 14px; font-weight: 600; }
+.example h2 { margin: 2px 0 8px; }
+.example > p:not(.label) { color: var(--body); }
+/* Схема внутри примера: рамка уже есть у самой карточки */
+.example .card { margin-top: 14px; padding: 14px 0 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; }
+
+/* Схемы */
+.visual { padding: 14px 16px; }
+.visual-title { margin-bottom: 12px; color: var(--text); font-size: 15px; font-weight: 600; line-height: 1.35; }
+.visual-caption { margin-top: 12px; color: var(--hint); font-size: 14px; line-height: 1.4; }
+.tone { color: var(--c, var(--text)); }
+
+.bars { display: grid; grid-template-columns: auto minmax(40px, 1fr) auto; gap: 12px; align-items: center; font-size: 15px; line-height: 1.3; }
+.bar-row { display: contents; }
+.bar-track { height: 12px; border-radius: 4px; background: var(--fill); overflow: hidden; }
+.bar-track span { display: block; height: 100%; min-width: 4px; border-radius: 4px; background: var(--c); }
+.bar-value { text-align: right; font-weight: 650; font-variant-numeric: tabular-nums; }
+
+.content .steps, .steps { display: grid; gap: 0; padding: 0; list-style: none; font-size: 15px; line-height: 1.4; }
+.steps li { position: relative; display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 12px; padding-bottom: 14px; }
+.steps li:last-child { padding-bottom: 0; }
+.steps li:not(:last-child)::before { content: ""; position: absolute; top: 26px; bottom: 2px; left: 11.5px; border-left: 1px solid var(--border); }
+.step-num { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--fill); color: var(--text); font-size: 13px; font-weight: 600; }
+.step-text { padding-top: 1px; }
+.step-value { padding-top: 1px; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.rows { font-size: 15px; line-height: 1.4; }
+.row { display: flex; justify-content: space-between; gap: 16px; padding: 9px 0; border-top: 1px solid var(--border); }
+.row:first-child { padding-top: 0; border-top: 0; }
+.row span:last-child { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.result { display: flex; justify-content: space-between; gap: 16px; margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--c, var(--text)) 12%, transparent); font-size: 15px; font-weight: 600; line-height: 1.4; }
+.result span:first-child { color: var(--text); }
+.result span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+
+.compare { overflow: hidden; font-size: 15px; line-height: 1.45; }
+.compare > div { padding: 12px 16px 14px; background: color-mix(in srgb, var(--c) 7%, transparent); }
+.compare > div + div { border-top: 1px solid var(--border); }
+.compare-label { margin-bottom: 3px; color: var(--c); font-size: 14px; font-weight: 650; }
+
+/* Графики */
+.chart { padding: 10px 10px 12px; }
+.chart svg { display: block; width: 100%; height: auto; }
+.chart figcaption { padding: 6px 4px 0; color: var(--hint); font-size: 14px; line-height: 1.4; }
+/* Обводка цветом карточки отделяет подпись от линий под ней */
+.chart text { fill: var(--text); font-size: 11px; paint-order: stroke; stroke: var(--card); stroke-width: 3px; stroke-linejoin: round; }
+.zone { fill: var(--c); opacity: .1; }
+.c-green { --c: var(--green); }
+.c-red { --c: var(--red); }
+.c-gold { --c: var(--gold); }
+.candle line { stroke: var(--c); stroke-width: 1.5; }
+.candle rect { fill: var(--c); }
+.level { stroke: var(--c); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.chart .level-text { fill: var(--c); }
+
+/* Тест */
+.quiz { margin-top: 32px; }
+.question { margin-top: 12px; padding: 16px; }
+.question h3 { margin: 2px 0 12px; font-size: 16px; line-height: 1.4; font-weight: 600; }
+.options { display: grid; gap: 8px; }
+.option {
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 48px;
+  padding: 11px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: none;
+  text-align: left;
+  line-height: 1.4;
+}
+.option:disabled { cursor: default; color: var(--hint); }
+.option:not(:disabled):active { background: var(--fill); }
+.option.right { border-color: var(--green); color: var(--text); background: color-mix(in srgb, var(--green) 14%, transparent); }
+.option.wrong { border-color: var(--red); color: var(--text); background: color-mix(in srgb, var(--red) 14%, transparent); }
+.option.right::after { content: "✓"; color: var(--green); font-weight: 700; }
+.option.wrong::after { content: "✕"; color: var(--red); font-weight: 700; }
+.why:not(:empty) { margin-top: 12px; font-size: 15px; }
+.why p + p { margin-top: 8px; }
+.why .good { color: var(--green); }
+.why .bad { color: var(--red); }
+.finish { margin-top: 24px; }
+.finish .hint { margin-top: 10px; text-align: center; }
+
+/* Урок завершён */
+.done { padding-top: 12vh; text-align: center; }
+.done .score { margin: 28px 0 8px; font-size: 56px; line-height: 1; font-weight: 700; color: var(--green); font-variant-numeric: tabular-nums; }
+.done .next { margin: 32px 0 12px; padding: 16px; text-align: left; }
+.done .next h2 { margin: 2px 0 14px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .btn, .option, .lesson { transition: background-color .15s, border-color .15s; }
+}
