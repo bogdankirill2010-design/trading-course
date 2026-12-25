@@ -214,8 +214,8 @@ function chartBlock({ candles, zones = [], lines = [], segments = [], labels = [
   const H = 180;
   const PAD_X = 6;
   const PAD_Y = 22;
-  const top = Math.max(...candles.map((c) => c[1]));
-  const bottom = Math.min(...candles.map((c) => c[2]));
+  const top = Math.max(...candles.map((c) => c[1]), ...lines.map((l) => l.price));
+  const bottom = Math.min(...candles.map((c) => c[2]), ...lines.map((l) => l.price));
   const slot = (W - PAD_X * 2) / candles.length;
   const bodyW = Math.min(slot * 0.62, 30);
   // Когда свечей мало, сдвигаем их влево, чтобы справа поместились подписи.
