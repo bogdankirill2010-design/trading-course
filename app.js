@@ -4,6 +4,7 @@ const app = document.getElementById('app');
 let course;
 let lessons = [];
 let patterns = null; // { title, subtitle, cards, quiz } или null, если файл не загрузился
+let glossary = null; // { title, subtitle, groups } или null, если файл не загрузился
 let tg = null; // Telegram.WebApp, если приложение открыто внутри Telegram
 
 /* ---------- Прогресс ----------
@@ -102,8 +103,8 @@ function createStore({ localKey, resetKey, cloudKey, field }) {
         if (!sameProgress(merged, store)) {
           Object.assign(store, merged);
           saveLocal();
-          // Открытый урок, тест и калькулятор не перерисовываем, чтобы не потерять ввод.
-          if (lessons.length && !history.state?.view && history.state?.tab !== 'tools') renderRoot();
+          // Открытый урок, тест, словарь и калькулятор не перерисовываем, чтобы не потерять ввод.
+          if (lessons.length && !history.state?.view && !['tools', 'glossary'].includes(history.state?.tab)) renderRoot();
         }
         if (!sameProgress(merged, cloud)) {
           await cloudCall('setItem', cloudKey, JSON.stringify({ resetAt: merged.resetAt, [field]: merged.items }));
@@ -355,7 +356,7 @@ function openSection(id) {
   render();
 }
 
-// tabs — активная вкладка. В «Инструментах» вкладок нет, там только кнопка меню.
+// tabs — активная вкладка основного курса. В других разделах вкладок нет, там только кнопка меню.
 const headerHtml = (tabs) => `
   <header class="topbar">
     <button class="menu-btn" data-menu aria-label="Меню разделов" aria-haspopup="dialog">
@@ -387,12 +388,13 @@ menu.addEventListener('click', (e) => {
 });
 
 function openMenu() {
-  const current = history.state?.tab || 'course';
+  const tab = history.state?.tab || 'course';
+  const current = tab === 'patterns' ? 'course' : tab; // паттерны — вкладка основного курса
   const passed = lessons.filter((l) => progress.items[l.id]).length;
   const learned = patterns?.cards.filter((c) => markOf(c.id) === 'learned').length;
   const sections = [
-    ['course', 'Основной курс', `Пройдено ${passed} из ${lessons.length}`],
-    ['patterns', 'Паттерны', patterns ? `Изучено ${learned} из ${patterns.cards.length}` : 'Карточки и тест'],
+    ['course', 'Основной курс', `Уроки: ${passed} из ${lessons.length}${patterns ? `, паттерны: ${learned} из ${patterns.cards.length}` : ''}`],
+    ['glossary', 'Словарь', 'Все термины курса'],
     ['tools', 'Инструменты', 'Калькулятор риска'],
   ];
 
@@ -417,7 +419,8 @@ function openMenu() {
   menu.querySelectorAll('[data-section]').forEach((btn) => {
     btn.onclick = () => {
       menu.close();
-      if (btn.dataset.section !== current) openSection(btn.dataset.section);
+      // С вкладки «Паттерны» пункт «Основной курс» ведёт к урокам.
+      if (btn.dataset.section !== tab) openSection(btn.dataset.section);
     };
   });
   menu.showModal();
@@ -480,9 +483,10 @@ function renderHome() {
 function renderLesson(lesson) {
   const index = lessons.indexOf(lesson);
   const answers = new Array(lesson.quiz.length).fill(null); // true / false после ответа
+  const { from } = history.state; // 'glossary', если урок открыли из словаря
 
   app.innerHTML = `
-    <button class="back" data-back>‹ Все уроки</button>
+    <button class="back" data-back>‹ ${from === 'glossary' ? 'Словарь' : 'Все уроки'}</button>
     <header class="lesson-head">
       <h1 tabindex="-1">${esc(lesson.title)}</h1>
       <p class="hint">Урок ${index + 1} из ${lessons.length}, ${lesson.minutes} мин вместе с тестом</p>
@@ -532,7 +536,7 @@ function renderLesson(lesson) {
     if (!answers.includes(null)) {
       progress.set(lesson.id, { score: answers.filter(Boolean).length, total: answers.length });
     }
-    go({ view: 'done', id: lesson.id });
+    go({ view: 'done', id: lesson.id, from });
   };
   app.querySelector('[data-back]').onclick = goBack;
   updateFinish();
@@ -540,6 +544,8 @@ function renderLesson(lesson) {
 
 function renderDone(lesson) {
   const { score, total } = progress.items[lesson.id];
+  const { from } = history.state;
+  const homeLabel = from === 'glossary' ? 'К словарю' : 'К списку уроков';
   const index = lessons.indexOf(lesson);
   // Сначала следующий непройденный урок по порядку, затем пропущенные в начале.
   const next = [...lessons.slice(index + 1), ...lessons.slice(0, index)].find((l) => !progress.items[l.id]);
@@ -555,15 +561,15 @@ function renderDone(lesson) {
           <h2>${esc(next.title)}</h2>
           <button class="btn" data-next>Следующий урок</button>
         </div>
-        <button class="btn btn-plain" data-home>К списку уроков</button>`
+        <button class="btn btn-plain" data-home>${homeLabel}</button>`
       : `<div class="next card">
           <p>База у тебя есть. Дальше полезнее всего практика на демо-счёте и дневник сделок.</p>
         </div>
-        <button class="btn" data-home>К списку уроков</button>`}
+        <button class="btn" data-home>${homeLabel}</button>`}
       <p class="disclaimer">${esc(course.disclaimer)}</p>
     </section>`;
 
-  if (next) app.querySelector('[data-next]').onclick = () => go({ view: 'lesson', id: next.id });
+  if (next) app.querySelector('[data-next]').onclick = () => go({ view: 'lesson', id: next.id, from });
   app.querySelector('[data-home]').onclick = goBack;
 }
 
@@ -648,14 +654,14 @@ function renderPatterns() {
 }
 
 /* Карточка. deck — выбранная подборка (по умолчанию все карточки),
-   from: 'test' — открыта из теста или его итогов, «Назад» вернёт туда же. */
+   from: 'test' — открыта из теста или его итогов, 'glossary' — из словаря. «Назад» вернёт туда же. */
 let slide = ''; // направление анимации при перелистывании
 
 function renderCard(card, { deck, from }) {
   const ids = deck || patterns.cards.map((c) => c.id);
   const index = ids.indexOf(card.id);
   const isLast = index === ids.length - 1;
-  const backLabel = from === 'test' ? 'К тесту' : 'Все паттерны';
+  const backLabel = { test: 'К тесту', glossary: 'Словарь' }[from] || 'Все паттерны';
   const nextLabel = !isLast ? 'Далее' : from === 'test' ? 'К тесту' : deck ? 'Готово' : 'К тесту';
 
   app.innerHTML = `
@@ -836,6 +842,87 @@ function patternScreen(state) {
   return null;
 }
 
+/* ---------- Словарь ---------- */
+
+const searchable = (text) => text.toLowerCase().replaceAll('ё', 'е');
+
+function findTerms(query) {
+  const words = searchable(query).split(/\s+/).filter(Boolean);
+  return glossary.groups
+    .map((g) => ({
+      ...g,
+      terms: g.terms.filter((t) => {
+        const text = searchable(`${t.term} ${t.also || ''} ${t.text}`);
+        return words.every((w) => text.includes(w));
+      }),
+    }))
+    .filter((g) => g.terms.length);
+}
+
+// Ссылка туда, где термин объясняют подробно. Если урока или карточки уже нет, её не показываем.
+function termLink(t) {
+  const index = lessons.findIndex((l) => l.id === t.lesson);
+  if (index >= 0) return `<button class="term-link" data-lesson="${esc(t.lesson)}">Урок ${index + 1}</button>`;
+  if (t.card && patterns && cardById(t.card)) return `<button class="term-link" data-card="${esc(t.card)}">Карточка</button>`;
+  return '';
+}
+
+function glossaryListHtml(query) {
+  const groups = findTerms(query);
+  if (!groups.length) return '<p class="status">Ничего не нашлось. Попробуй другое слово.</p>';
+  return groups.map((g) => `
+    <section class="terms">
+      <h2>${esc(g.title)}</h2>
+      <dl class="card">
+        ${g.terms.map((t) => `
+          <div class="term-row">
+            <dt>${esc(t.term)}</dt>
+            <dd>${rich(t.text)}</dd>
+            <dd>${termLink(t)}</dd>
+          </div>`).join('')}
+      </dl>
+    </section>`).join('');
+}
+
+// Запрос и прокрутка лежат в history.state, чтобы вернуться из урока на то же место.
+function renderGlossary() {
+  if (!glossary) {
+    app.innerHTML = `${headerHtml()}
+      <h1 tabindex="-1">Словарь</h1>
+      <p class="status">Не удалось загрузить словарь. Проверь интернет и открой курс ещё раз.</p>`;
+    bindHeader();
+    return;
+  }
+
+  const query = history.state.query || '';
+  app.innerHTML = `
+    ${headerHtml()}
+    <h1 tabindex="-1">${esc(glossary.title)}</h1>
+    <p class="lead">${esc(glossary.subtitle)}</p>
+    <input class="search" type="search" placeholder="Найти термин" aria-label="Найти термин" autocomplete="off" enterkeyhint="search" maxlength="60" value="${esc(query)}">
+    <div class="term-list" aria-live="polite">${glossaryListHtml(query)}</div>
+    <p class="disclaimer">${esc(course.disclaimer)}</p>`;
+
+  bindHeader();
+  const list = app.querySelector('.term-list');
+  const search = app.querySelector('.search');
+  search.oninput = () => {
+    history.replaceState({ tab: 'glossary', query: search.value }, '');
+    list.innerHTML = glossaryListHtml(search.value);
+  };
+  search.onkeydown = (e) => {
+    if (e.key === 'Enter') search.blur(); // прячет клавиатуру телефона
+  };
+  list.onclick = (e) => {
+    const link = e.target.closest('.term-link');
+    if (!link) return;
+    history.replaceState({ ...history.state, scroll: window.scrollY }, '');
+    const { lesson, card } = link.dataset;
+    if (lesson) go({ view: 'lesson', id: lesson, from: 'glossary' });
+    else go({ view: 'card', id: card, deck: [card], from: 'glossary' });
+  };
+}
+
 /* ---------- Инструменты: калькулятор риска ---------- */
 
 const CALC_KEY = 'trading-course:calc'; // только на устройстве: это черновик, а не прогресс
@@ -991,6 +1078,7 @@ function goBack() {
 function renderRoot() {
   const { tab, view } = history.state || {};
   if (tab === 'tools') renderTools();
+  else if (tab === 'glossary') renderGlossary();
   else if (tab === 'patterns' || PATTERN_VIEWS.includes(view)) renderPatterns();
   else renderHome();
 }
@@ -1009,7 +1097,7 @@ function render() {
     else renderRoot();
   }
 
-  window.scrollTo(0, 0);
+  window.scrollTo(0, (!view && state.scroll) || 0);
   app.querySelector('h1').focus({ preventScroll: true });
   syncBackButton();
 }
@@ -1088,13 +1176,14 @@ async function loadJson(name) {
 async function start() {
   connectTelegram();
   try {
-    // Без карточек курс всё равно должен открыться, поэтому их ошибку обрабатываем отдельно.
-    const patternsLoading = loadJson('./patterns.json').catch((error) => {
+    // Без карточек и словаря курс всё равно должен открыться, поэтому их ошибки не критичны.
+    const optional = (name) => loadJson(name).catch((error) => {
       console.warn(error);
       return null;
     });
+    const extra = Promise.all([optional('./patterns.json'), optional('./glossary.json')]);
     ({ course, lessons } = await loadJson('./lessons.json'));
-    patterns = await patternsLoading;
+    [patterns, glossary] = await extra;
     document.title = course.title;
     window.addEventListener('popstate', render);
     render();

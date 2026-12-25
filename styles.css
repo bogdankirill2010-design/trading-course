@@ -259,6 +259,21 @@ html:has(.menu[open]) { overflow: hidden; }
 .calc-error { padding: 14px 16px; color: var(--hint); }
 .calc-warning { padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--c) 35%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--c) 9%, transparent); font-size: 15px; line-height: 1.4; }
 
+/* Словарь */
+.search { width: 100%; min-height: 50px; margin: 20px 0 0; padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); color: var(--text); font: inherit; appearance: none; }
+.search::placeholder { color: var(--hint); opacity: 1; }
+.search:focus { outline: none; border-color: var(--green); }
+.terms { margin-top: 24px; }
+.terms h2 { margin-bottom: 10px; }
+.terms dl { margin: 0; }
+.term-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; column-gap: 12px; padding: 12px 16px 14px; }
+.term-row + .term-row { border-top: 1px solid var(--border); }
+.term-row dt { align-self: center; color: var(--gold); font-weight: 600; }
+.term-row dd { margin: 0; color: var(--body); font-size: 15px; line-height: 1.45; }
+.term-row dd:nth-child(2) { grid-row: 2; grid-column: 1 / -1; margin-top: 2px; }
+.term-row dd:nth-child(3) { grid-row: 1; grid-column: 2; }
+.term-link { min-height: 36px; padding: 6px 12px; border: 0; border-radius: 10px; background: var(--fill); color: var(--text); font-size: 14px; }
+
 /* Вкладки */
 .tabs { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); }
 .tab { min-height: 42px; border: 0; border-radius: 10px; background: none; color: var(--hint); font-weight: 600; }
