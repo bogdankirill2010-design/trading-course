@@ -1,28 +1,134 @@
 const STORAGE_KEY = 'trading-course:progress';
+const RESET_KEY = 'trading-course:reset-at';
+const CLOUD_KEY = 'progress'; // в CloudStorage двоеточие в ключах запрещено
+const CLOUD_TIMEOUT = 10000;
 const app = document.getElementById('app');
 
 let course;
 let lessons = [];
 let tg = null; // Telegram.WebApp, если приложение открыто внутри Telegram
 
-/* ---------- Прогресс: { [id урока]: { score, total } } ---------- */
+/* ---------- Прогресс: { [id урока]: { score, total, at } } ----------
+   at — когда урок пройден. У записей из первой версии его нет, это считается нулём.
+   resetAt — когда прогресс сбросили: всё, что пройдено раньше, больше не учитывается. */
 
-let progress = loadProgress();
+let progress = {};
+let resetAt = 0;
+loadProgress();
+
+function parse(json) {
+  try {
+    return JSON.parse(json);
+  } catch {
+    return null;
+  }
+}
+
+// Оставляет только корректные записи: данные из хранилища могут быть повреждены.
+function cleanLessons(raw) {
+  const result = {};
+  if (!raw || typeof raw !== 'object') return result;
+  for (const [id, r] of Object.entries(raw)) {
+    if (Number.isFinite(r?.score) && Number.isFinite(r?.total)) {
+      result[id] = { score: r.score, total: r.total, at: Number(r.at) || 0 };
+    }
+  }
+  return result;
+}
 
 function loadProgress() {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
-    return saved && typeof saved === 'object' ? saved : {};
+    progress = cleanLessons(parse(localStorage.getItem(STORAGE_KEY)));
+    resetAt = Number(localStorage.getItem(RESET_KEY)) || 0;
   } catch {
-    return {};
+    // Хранилище недоступно (приватный режим): прогресс живёт до закрытия страницы.
+  }
+}
+
+function saveLocal() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
+    if (resetAt) localStorage.setItem(RESET_KEY, String(resetAt));
+  } catch {
+    // См. loadProgress.
   }
 }
 
 function saveProgress() {
+  saveLocal();
+  syncCloud();
+}
+
+// Урок пройден, если он пройден хотя бы на одном устройстве. Результат берём лучший.
+function mergeProgress(a, b) {
+  const merged = { resetAt: Math.max(a.resetAt, b.resetAt), lessons: {} };
+  for (const id of new Set([...Object.keys(a.lessons), ...Object.keys(b.lessons)])) {
+    const results = [a.lessons[id], b.lessons[id]]
+      .filter((r) => r && (!merged.resetAt || r.at > merged.resetAt));
+    if (!results.length) continue;
+    const best = results.reduce((x, y) => (y.score > x.score ? y : x));
+    merged.lessons[id] = { ...best, at: Math.max(...results.map((r) => r.at)) };
+  }
+  return merged;
+}
+
+const sameProgress = (a, b) => {
+  const ids = Object.keys(a.lessons);
+  return a.resetAt === b.resetAt
+    && ids.length === Object.keys(b.lessons).length
+    && ids.every((id) => {
+      const [x, y] = [a.lessons[id], b.lessons[id]];
+      return y && x.score === y.score && x.total === y.total && x.at === y.at;
+    });
+};
+
+/* ---------- Облако Telegram ---------- */
+
+function cloudCall(method, ...args) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout')), CLOUD_TIMEOUT);
+    tg.CloudStorage[method](...args, (error, value) => {
+      clearTimeout(timer);
+      if (error) reject(new Error(error));
+      else resolve(value);
+    });
+  });
+}
+
+let syncing = false;
+let syncAgain = false;
+
+// Всегда сначала читаем облако и объединяем, чтобы не затереть уроки с другого устройства.
+// При любой ошибке прогресс остаётся в localStorage и уйдёт в облако в следующий раз.
+async function syncCloud() {
+  if (!supports('6.9') || !tg.CloudStorage) return;
+  if (syncing) {
+    syncAgain = true;
+    return;
+  }
+  syncing = true;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
-  } catch {
-    // Хранилище недоступно (приватный режим): прогресс живёт до закрытия страницы.
+    do {
+      syncAgain = false;
+      const saved = parse(await cloudCall('getItem', CLOUD_KEY));
+      const cloud = { resetAt: Number(saved?.resetAt) || 0, lessons: cleanLessons(saved?.lessons) };
+      const local = { resetAt, lessons: progress };
+      const merged = mergeProgress(local, cloud);
+
+      if (!sameProgress(merged, local)) {
+        ({ resetAt, lessons: progress } = merged);
+        saveLocal();
+        // Открытый урок не перерисовываем, чтобы не потерять ответы.
+        if (lessons.length && !history.state?.view) renderHome();
+      }
+      if (!sameProgress(merged, cloud)) {
+        await cloudCall('setItem', CLOUD_KEY, JSON.stringify(merged));
+      }
+    } while (syncAgain);
+  } catch (error) {
+    console.warn('Облако Telegram недоступно, прогресс сохранён на устройстве:', error.message);
+  } finally {
+    syncing = false;
   }
 }
 
@@ -205,6 +311,7 @@ function renderHome() {
   if (reset) reset.onclick = async () => {
     if (!(await ask('Сбросить прогресс по всем урокам?'))) return;
     progress = {};
+    resetAt = Date.now();
     saveProgress();
     render();
   };
@@ -293,7 +400,7 @@ function renderLesson(lesson) {
     if (!answers.includes(null)) {
       const score = answers.filter(Boolean).length;
       const best = progress[lesson.id]?.score ?? 0;
-      progress[lesson.id] = { score: Math.min(Math.max(score, best), answers.length), total: answers.length };
+      progress[lesson.id] = { score: Math.min(Math.max(score, best), answers.length), total: answers.length, at: Date.now() };
       saveProgress();
     }
     go({ view: 'done', id: lesson.id });
@@ -419,6 +526,11 @@ function connectTelegram() {
     tg.ready();
     tg.expand();
     syncBackButton();
+    syncCloud();
+    // Вернулись в приложение: за это время могли пройти урок на другом устройстве.
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) syncCloud();
+    });
   };
   document.head.append(script);
 }
