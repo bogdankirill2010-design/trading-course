@@ -12,6 +12,9 @@
   --green: #2fc29b;
   --gold: #e6b450;
   --red: #f0716a;
+  --flame: #ff8a3d;
+  --violet: #a594ff;
+  --blue: #5fb0ff;
   --button: #0d7d63;
   --button-text: #ffffff;
   /* Вырез экрана (env или --tg-safe-area) и кнопки Telegram поверх страницы (--tg-content-safe-area) */
@@ -30,6 +33,9 @@
   --green: #0b7a60;
   --gold: #8a5d00;
   --red: #c23a34;
+  --flame: #c2540a;
+  --violet: #6246d4;
+  --blue: #1b6fc0;
 }
 
 * { box-sizing: border-box; }
@@ -249,8 +255,8 @@ button { font: inherit; color: inherit; cursor: pointer; -webkit-tap-highlight-c
 html:has(.menu[open]) { overflow: hidden; }
 .menu-body { padding: calc(20px + var(--inset-top)) 16px calc(20px + var(--inset-bottom)) max(16px, env(safe-area-inset-left, 0px)); }
 .menu-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; font-size: 20px; font-weight: 700; }
-.menu-item { display: block; width: 100%; margin-bottom: 8px; padding: 13px 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); text-align: left; font-weight: 600; }
-.menu-item span { display: block; }
+.menu-item { display: flex; align-items: center; gap: 12px; width: 100%; margin-bottom: 8px; padding: 13px 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); text-align: left; font-weight: 600; }
+.menu-item > span > span { display: block; }
 .menu-item .hint { margin-top: 2px; font-weight: 400; }
 .menu-item[aria-current] { border-color: var(--green); }
 
@@ -360,10 +366,6 @@ html:has(.menu[open]) { overflow: hidden; }
 
 /* Сезон дисциплины */
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.season-strip { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; margin-top: 20px; padding: 14px 16px; text-align: left; }
-.season-strip:active { background: var(--fill); }
-.season-strip .hint { display: block; margin-top: 2px; }
-.season-strip > span:last-child { color: var(--gold); font-size: 22px; line-height: 1; }
 .season-how { margin-top: 20px; padding: 16px; color: var(--body); }
 .season-block { margin-top: 28px; }
 .season-block h2 { margin-bottom: 10px; }
@@ -373,17 +375,11 @@ html:has(.menu[open]) { overflow: hidden; }
 .season-today .btn + .btn { margin-top: 10px; }
 .season-today .btn[aria-pressed="true"] { background: color-mix(in srgb, var(--green) 14%, transparent); color: var(--green); }
 .season-today .tasks { margin: 10px 0 12px; }
-.level-note { margin-top: 10px; }
-.stats { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 8px; margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--border); }
-.stats dt { color: var(--hint); font-size: 13px; }
-.stats dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
 .tasks { padding: 0; list-style: none; }
 .tasks.card { padding: 2px 16px; }
-.tasks li { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 11px 0; line-height: 1.35; }
+.tasks li { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 11px 0; line-height: 1.35; }
 .tasks li + li { border-top: 1px solid var(--border); }
 .tasks .hint { display: block; }
-.task-mark { display: grid; place-items: center; width: 22px; height: 22px; border: 2px solid var(--hint); border-radius: 50%; font-size: 13px; font-weight: 700; line-height: 1; }
-.is-done .task-mark { border-color: var(--green); background: var(--green); color: var(--card); }
 .task-points { color: var(--hint); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .is-done .task-points { color: var(--green); }
 .season-report { margin-top: 24px; }
@@ -409,3 +405,78 @@ html:has(.menu[open]) { overflow: hidden; }
 .limit-note { margin-top: 16px; border-color: color-mix(in srgb, var(--c) 40%, transparent); background: color-mix(in srgb, var(--c) 9%, transparent); }
 .report { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 20px; color: var(--body); }
 .report-hint { margin-top: 10px; }
+
+/* Огонь, уровень и цвет */
+.c-flame { --c: var(--flame); }
+.c-violet { --c: var(--violet); }
+.c-blue { --c: var(--blue); }
+.icon { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 11px; background: color-mix(in srgb, var(--c) 18%, transparent); color: var(--c); }
+.icon svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.flame { display: block; flex: none; }
+.flame-out { fill: #454442; }
+.flame-in { fill: #5f5d59; }
+.flame text { fill: #f4f2ed; font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.flame.is-lit .flame-out { fill: #ff7426; }
+.flame.is-lit .flame-in { fill: #ffc94d; }
+.flame.is-lit text { fill: #4a1c00; }
+.flame-btn { display: grid; place-items: center; flex: none; width: 48px; height: 52px; margin-left: auto; padding: 0; border: 0; background: none; }
+.flame-btn .flame { width: 40px; height: 47px; }
+.streak { margin-top: 18px; padding: 16px; }
+.streak.is-lit { border-color: color-mix(in srgb, var(--flame) 45%, transparent); background: linear-gradient(150deg, color-mix(in srgb, var(--flame) 20%, var(--card)), var(--card) 62%); }
+.streak-top { display: flex; align-items: center; gap: 16px; }
+.streak .flame { width: 76px; height: 89px; }
+.streak-title { font-size: 20px; font-weight: 700; line-height: 1.25; }
+.streak-top .hint { margin-top: 4px; line-height: 1.4; }
+.week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin-top: 16px; padding: 0; list-style: none; text-align: center; }
+.week li { display: grid; justify-items: center; gap: 5px; position: relative; color: var(--hint); font-size: 13px; }
+.week-mark { display: grid; place-items: center; width: 30px; height: 30px; border: 2px solid transparent; border-radius: 50%; background: var(--fill); font-size: 14px; font-weight: 700; line-height: 1; }
+.week .is-done .week-mark { background: #ff7426; color: #2b1000; }
+.week .is-frozen .week-mark { background: color-mix(in srgb, var(--blue) 25%, transparent); color: var(--blue); }
+.week .is-none .week-mark { opacity: .45; }
+.week .is-now { color: var(--text); font-weight: 600; }
+.week .is-today .week-mark { border: 2px dashed var(--flame); background: none; }
+.streak-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; margin-top: 14px; }
+.rank { display: flex; align-items: center; gap: 16px; margin-top: 12px; padding: 16px; background: linear-gradient(150deg, color-mix(in srgb, var(--c) 14%, var(--card)), var(--card) 62%); }
+.ring { flex: none; width: 76px; height: 76px; }
+.ring circle { fill: none; stroke: var(--fill); stroke-width: 7; }
+.ring .ring-value { stroke: var(--c); stroke-linecap: round; transform: rotate(-90deg); transform-origin: center; }
+.ring text { fill: var(--text); font-size: 26px; font-weight: 800; }
+.level-title { color: var(--c); font-size: 20px; font-weight: 700; line-height: 1.25; }
+.level-points { font-weight: 600; font-variant-numeric: tabular-nums; }
+.today-points { float: right; padding: 3px 10px; border-radius: 20px; background: color-mix(in srgb, var(--gold) 16%, transparent); color: var(--gold); font-size: 14px; font-weight: 600; }
+.pips { display: flex; gap: 6px; margin-top: 10px; }
+.pips i { flex: 1; max-width: 48px; height: 7px; border-radius: 4px; background: var(--fill); }
+.pips .is-used { background: var(--red); }
+.tasks .week-task { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; padding: 13px 0; }
+.week-task .hint { display: inline; white-space: nowrap; }
+.week-task .bar { grid-column: 1 / -1; }
+.week-task .bar span { background: var(--c); }
+.tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.tile { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 14px; text-align: left; hyphens: auto; }
+.tile .icon { margin-bottom: 6px; }
+.tile .hint { font-size: 13px; line-height: 1.35; }
+.tile:active { background: var(--fill); }
+.hero { display: grid; justify-items: center; gap: 8px; padding: 22px 18px; border-color: color-mix(in srgb, var(--flame) 45%, transparent); background: radial-gradient(circle at 50% 0, color-mix(in srgb, var(--flame) 26%, var(--card)), var(--card) 72%); text-align: center; }
+.hero .flame { width: 92px; height: 107px; }
+.hero p { color: var(--body); }
+.toast { position: fixed; z-index: 5; left: 50%; bottom: calc(24px + var(--inset-bottom)); width: max-content; max-width: calc(100vw - 32px); padding: 12px 20px; border-radius: 24px; background: var(--text); color: var(--bg); box-shadow: 0 6px 24px rgb(0 0 0 / .45); font-weight: 700; text-align: center; opacity: 0; visibility: hidden; transform: translate(-50%, 16px); pointer-events: none; }
+.toast.is-shown { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
+.toast.is-level { background: #ff7426; color: #2b1000; }
+@media (max-width: 340px) {
+  .tab { font-size: 14px; }
+}
+@media (max-width: 300px) {
+  .streak-top, .rank { gap: 12px; }
+  .week-mark { width: 26px; height: 26px; }
+  .tile { padding: 12px 10px; }
+  .tile .lesson-title { font-size: 15px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .toast { transition: opacity .25s, transform .25s, visibility .25s; }
+  .flame.ignite { animation: ignite .7s cubic-bezier(.2, 1.4, .4, 1); transform-origin: 50% 90%; }
+  .flame.is-lit .flame-in { animation: flicker 2.4s ease-in-out infinite; transform-origin: 24px 52px; }
+}
+@keyframes ignite { from { transform: scale(.55); } 60% { transform: scale(1.18); } to { transform: none; } }
+@keyframes flicker { 50% { transform: scale(.96, 1.05); } }
+.season-new { margin-top: 20px; }
+.season-new + .season-report { margin-top: 10px; }

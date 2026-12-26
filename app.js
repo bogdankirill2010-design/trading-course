@@ -69,7 +69,7 @@ const sameProgress = (a, b) => {
 // и калькулятор не перерисовываем, чтобы не потерять ввод.
 function refreshRoot() {
   const { view, tab } = history.state || {};
-  const choosingRules = tab === 'season' && app.querySelector('form') && !seasonNow();
+  const choosingRules = (!tab || tab === 'season') && app.querySelector('form') && !seasonNow();
   if (lessons.length && !view && !['tools', 'glossary'].includes(tab) && !choosingRules) renderRoot();
 }
 
@@ -378,13 +378,56 @@ function bindQuestion(box, q, onAnswer) {
 /* ---------- Экраны курса ---------- */
 
 /* ---------- Шапка: меню разделов и вкладки ----------
-   Раздел хранится в history.state.tab, для основного курса состояние пустое (null). */
+   Раздел хранится в history.state.tab, для главной (сезона) состояние пустое (null). */
 
-const sectionState = (id) => (id === 'course' ? null : { tab: id });
+const sectionState = (id) => (id === 'season' ? null : { tab: id });
 
 function openSection(id) {
   history.replaceState(sectionState(id), '');
   render();
+}
+
+// Рисунки разделов и заданий, линии 24×24.
+const ICONS = {
+  season: '<path d="M12 3c1 4 6 6 6 11a6 6 0 0 1-12 0c0-3 2-4 3-6 1 2 2 2 2 2 0-3 0-5 1-7z"/>',
+  course: '<path d="M12 6c-2-1.5-5-2-8-2v14c3 0 6 .5 8 2 2-1.5 5-2 8-2V4c-3 0-6 .5-8 2zM12 6v14"/>',
+  trainer: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r=".8"/>',
+  glossary: '<path d="M5 20l5.5-15h1L17 20M7 15h8M19 8v6M22 11h-6"/>',
+  tools: '<rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M9 7.5h6M9 12h.01M12 12h.01M15 12h.01M9 16h.01M12 16h.01M15 16h.01"/>',
+  plan: '<path d="M14 5l5 5L9 20H4v-5zM12 7l5 5"/>',
+  review: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
+  limits: '<path d="M12 3l7.5 3v5.5c0 4.5-3 7.5-7.5 9.5-4.5-2-7.5-5-7.5-9.5V6z"/>',
+  case: '<path d="M9.5 18h5M10.5 21h3M12 3a6 6 0 0 0-3.5 11c.7.6 1 1.2 1 2h5c0-.8.3-1.4 1-2A6 6 0 0 0 12 3z"/>',
+};
+const icon = (name, color) => `<span class="icon c-${color}" aria-hidden="true"><svg viewBox="0 0 24 24">${ICONS[name]}</svg></span>`;
+
+// Огонь с длиной серии. Горит, если сегодня уже что-то сделано, иначе серый.
+const flameSvg = (n, lit) => `
+  <svg class="flame ${lit ? 'is-lit' : ''}" viewBox="0 0 48 56" aria-hidden="true">
+    <path class="flame-out" d="M25 2c2 9 17 15 17 32a18 18 0 0 1-36 0c0-8 4-13 7-18 1 4 3 6 5 7 1-8 1-15 7-21z"/>
+    <path class="flame-in" d="M24 21c2 5 12 9 12 19a12 12 0 0 1-24 0c0-8 9-11 12-19z"/>
+    <text x="24" y="45" text-anchor="middle">${n}</text>
+  </svg>`;
+function flameButton() {
+  const s = seasonNow();
+  const lit = Boolean(s?.today.active);
+  const n = s?.streak || 0;
+  return `<button class="flame-btn" data-flame aria-label="Серия: ${days(n)}. ${lit ? 'Сегодня засчитано' : 'Сегодня ещё не засчитано'}">${flameSvg(n, lit)}</button>`;
+}
+
+// Разделы для меню и плиток на главной: id, название, подпись, цвет.
+function sectionList() {
+  const passed = lessons.filter((l) => progress.items[l.id]).length;
+  const learned = patterns?.cards.filter((c) => markOf(c.id) === 'learned').length;
+  const solved = trainer?.cases.filter((c) => caseProgress.items[c.id]).length;
+  const season = seasonNow();
+  return [
+    ['season', 'Сезон дисциплины', season ? `Уровень ${season.level}, серия: ${days(season.streak)}` : '30 дней, уровни и задания', 'flame'],
+    ['course', 'Курс для новичков', `Уроки: ${passed} из ${lessons.length}${patterns ? `, паттерны: ${learned} из ${patterns.cards.length}` : ''}`, 'green'],
+    ['trainer', 'Тренажёр', trainer ? `Решено кейсов: ${solved} из ${trainer.cases.length}` : 'Учебные ситуации', 'violet'],
+    ['glossary', 'Словарь', 'Все термины курса', 'blue'],
+    ['tools', 'Инструменты', 'Калькулятор и чек-лист', 'gold'],
+  ];
 }
 
 // tabs — активная вкладка основного курса. В других разделах вкладок нет, там только кнопка меню.
@@ -397,10 +440,15 @@ const headerHtml = (tabs) => `
       ${[['course', 'Курс'], ['patterns', 'Паттерны']].map(([id, name]) => `
         <button class="tab" data-tab="${id}"${id === tabs ? ' aria-current="page"' : ''}>${name}</button>`).join('')}
     </nav>` : ''}
+    ${flameButton()}
   </header>`;
 
 function bindHeader() {
   app.querySelector('[data-menu]').onclick = openMenu;
+  app.querySelector('[data-flame]').onclick = () => {
+    if (history.state?.tab) openSection('season');
+    else window.scrollTo({ top: 0 });
+  };
   app.querySelectorAll('[data-tab]').forEach((btn) => {
     btn.onclick = () => {
       if (!btn.hasAttribute('aria-current')) openSection(btn.dataset.tab);
@@ -419,20 +467,8 @@ menu.addEventListener('click', (e) => {
 });
 
 function openMenu() {
-  const tab = history.state?.tab || 'course';
+  const tab = history.state?.tab || 'season';
   const current = tab === 'patterns' ? 'course' : tab; // паттерны — вкладка основного курса
-  const passed = lessons.filter((l) => progress.items[l.id]).length;
-  const learned = patterns?.cards.filter((c) => markOf(c.id) === 'learned').length;
-  const solved = trainer?.cases.filter((c) => caseProgress.items[c.id]).length;
-  const season = seasonNow();
-  const sections = [
-    ['course', 'Основной курс', `Уроки: ${passed} из ${lessons.length}${patterns ? `, паттерны: ${learned} из ${patterns.cards.length}` : ''}`],
-    ['season', 'Сезон дисциплины', season ? `Уровень ${season.level}, серия: ${days(season.streak)}` : '30 дней, уровни и задания'],
-    ['trainer', 'Тренажёр', trainer ? `Решено кейсов: ${solved} из ${trainer.cases.length}` : 'Учебные ситуации'],
-    ['glossary', 'Словарь', 'Все термины курса'],
-    ['tools', 'Инструменты', 'Калькулятор и чек-лист'],
-  ];
-
   menu.innerHTML = `
     <div class="menu-body">
       <div class="menu-head">
@@ -442,10 +478,11 @@ function openMenu() {
         </button>
       </div>
       <nav aria-label="Разделы">
-        ${sections.map(([id, name, note]) => `
+        ${sectionList().map(([id, name, note, color]) => `
           <button class="menu-item" data-section="${id}"${id === current ? ' aria-current="page"' : ''}>
-            <span>${name}</span>
-            <span class="hint">${note}</span>
+            ${icon(id, color)}
+            <span><span>${name}</span>
+            <span class="hint">${note}</span></span>
           </button>`).join('')}
       </nav>
     </div>`;
@@ -454,7 +491,7 @@ function openMenu() {
   menu.querySelectorAll('[data-section]').forEach((btn) => {
     btn.onclick = () => {
       menu.close();
-      // С вкладки «Паттерны» пункт «Основной курс» ведёт к урокам.
+      // С вкладки «Паттерны» пункт «Курс для новичков» ведёт к урокам.
       if (btn.dataset.section !== tab) openSection(btn.dataset.section);
     };
   });
@@ -476,7 +513,6 @@ function renderHome() {
     ${headerHtml('course')}
     <h1 tabindex="-1">${esc(course.title)}</h1>
     <p class="lead">${esc(course.subtitle)}</p>
-    ${seasonStripHtml()}
 
     <section class="progress card">
       <div class="progress-top">
@@ -505,7 +541,6 @@ function renderHome() {
     ${doneCount ? '<button class="btn btn-plain reset" data-reset>Сбросить прогресс</button>' : ''}`;
 
   bindHeader();
-  app.querySelector('[data-season]').onclick = () => openSection('season');
   app.querySelectorAll('[data-open]').forEach((btn) => {
     btn.onclick = () => go({ view: 'lesson', id: btn.dataset.open });
   });
@@ -1456,31 +1491,23 @@ const readRules = (form) => {
 const backButton = (text) => `<button class="back" data-back>‹ ${text}</button>`;
 const bindBack = () => { app.querySelector('[data-back]').onclick = goBack; };
 
-// Полоска на главном экране курса: сезон должен быть под рукой каждый день.
-function seasonStripHtml() {
-  const s = seasonNow();
-  const note = !s ? '30 дней, уровни и задания'
-    : s.finished ? 'Сезон завершён, посмотри итоги'
-      : `Серия: ${days(s.streak)}, сегодня ${s.today.points} из 40 очков`;
-  return `<button class="season-strip card" data-season>
-      <span><span class="lesson-title">Сезон дисциплины</span><span class="hint">${note}</span></span>
-      <span aria-hidden="true">›</span>
-    </button>`;
-}
-
 function renderSeason() {
   const s = seasonNow();
   if (!s) renderSeasonStart();
   else if (s.finished) renderSeasonEnd(s);
   else renderSeasonDay(s);
   bindHeader();
+  if (s) celebrate(s);
 }
 
 function renderSeasonStart() {
   app.innerHTML = `
     ${headerHtml()}
-    <h1 tabindex="-1">Сезон дисциплины</h1>
-    <p class="lead">30 дней, чтобы научиться торговать по своим правилам. Очки дают за дисциплину, а не за прибыль и не за число сделок.</p>
+    <div class="hero card">
+      ${flameSvg(30, true)}
+      <h1 tabindex="-1">Сезон дисциплины</h1>
+      <p>30 дней торговли по своим правилам. Очки дают за дисциплину, а не за прибыль и не за число сделок.</p>
+    </div>
     <ol class="steps card season-how">
       ${['Перед входом запиши план', 'После сделки отметь результат и честно ответь, следовал ли плану', 'Нет хорошей ситуации? День без сделок тоже приносит очки', 'Каждый день решай новый короткий кейс'].map((text, i) => `
         <li><span class="step-num" aria-hidden="true">${i + 1}</span><span class="step-text">${text}</span></li>`).join('')}
@@ -1490,8 +1517,10 @@ function renderSeasonStart() {
       ${rulesFields(seasonRules())}
       <button class="btn">Начать сезон</button>
     </form>
+    ${tilesHtml('Только начинаешь? Загляни в курс')}
     <p class="disclaimer">Записи хранятся на твоём устройстве и в твоём облаке Telegram. Деньгами и биржей приложение не управляет.</p>`;
 
+  bindSeasonLinks();
   app.querySelector('form').onsubmit = (e) => {
     e.preventDefault();
     const { past } = seasonStore.meta;
@@ -1501,31 +1530,101 @@ function renderSeasonStart() {
   };
 }
 
+// Цвет звания: чем выше, тем горячее.
+const LEVEL_COLORS = [[25, 'red'], [20, 'flame'], [15, 'gold'], [10, 'violet'], [5, 'green'], [1, 'blue']];
+const levelColor = (level) => LEVEL_COLORS.find(([from]) => level >= from)[1];
+
 const levelCard = (s) => {
   const inLevel = s.points - (s.level - 1) * S.LEVEL_POINTS;
   const isMax = s.level === S.LEVELS;
+  const part = isMax ? 1 : inLevel / S.LEVEL_POINTS;
   return `
-    <section class="progress card">
-      <div class="progress-top">
-        <span>Уровень ${s.level} из ${S.LEVELS}</span>
-        <span class="right-count">${pts(s.points)}</span>
+    <section class="rank card c-${levelColor(s.level)}">
+      <svg class="ring" viewBox="0 0 72 72" role="img" aria-label="Уровень ${s.level} из ${S.LEVELS}">
+        <circle cx="36" cy="36" r="31"/>
+        <circle class="ring-value" cx="36" cy="36" r="31" pathLength="100" stroke-dasharray="${part * 100} 100"${part ? '' : ' visibility="hidden"'}/>
+        <text x="36" y="45" text-anchor="middle">${s.level}</text>
+      </svg>
+      <div>
+        <p class="level-title">${s.title}</p>
+        <p class="level-points">${pts(s.points)}</p>
+        <p class="hint">${isMax ? 'Это последний уровень' : `До уровня ${s.level + 1}: ${pts(S.LEVEL_POINTS - inLevel)}`}</p>
       </div>
-      ${progressBar(isMax ? 100 : Math.round((inLevel / S.LEVEL_POINTS) * 100), 'До следующего уровня')}
-      <p class="hint level-note">${s.title}${isMax ? '. Это последний уровень' : `. До уровня ${s.level + 1}: ${pts(S.LEVEL_POINTS - inLevel)}`}</p>
-      <dl class="stats">
-        <div><dt>Серия</dt><dd>${days(s.streak)}</dd></div>
-        <div><dt>Лучшая</dt><dd>${days(s.best)}</dd></div>
-        <div><dt>Заморозки</dt><dd>${s.freezes}</dd></div>
-      </dl>
     </section>`;
 };
 
-const taskRow = (done, title, right) => `
+const WEEKDAYS = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
+const DAY_STATES = { done: ['✓', 'засчитан'], frozen: ['❄', 'заморозка'], missed: ['✕', 'пропущен'], today: ['', 'сегодня, ещё не засчитан'], none: ['', 'до начала сезона'] };
+
+function streakCard(s) {
+  const lit = s.today.active;
+  const text = s.finished ? `Лучшая серия: ${days(s.best)}`
+    : lit ? 'Сегодня засчитано, огонь горит'
+      : s.streak ? 'Огонь погас. Сделай одно задание сегодня, чтобы продолжить серию' : 'Сделай одно задание, чтобы зажечь огонь';
+  return `
+    <section class="streak card ${lit ? 'is-lit' : ''}">
+      <div class="streak-top">
+        ${flameSvg(s.streak, lit)}
+        <div>
+          <p class="streak-title">${s.streak ? `${days(s.streak)} подряд` : 'Серии пока нет'}</p>
+          <p class="hint">${text}</p>
+        </div>
+      </div>
+      <ol class="week">
+        ${s.recent.map((d) => `<li class="is-${d.state}${d.today ? ' is-now' : ''}">
+          <span aria-hidden="true">${WEEKDAYS[d.weekday]}</span>
+          <span class="week-mark" aria-hidden="true">${DAY_STATES[d.state][0]}</span>
+          <span class="sr-only">${shortDay(d.date)}: ${DAY_STATES[d.state][1]}</span>
+        </li>`).join('')}
+      </ol>
+      <p class="streak-foot hint"><span>Рекорд: ${days(s.best)}</span><span>❄ Заморозок: ${s.freezes}</span></p>
+    </section>`;
+}
+
+const TASK_COLORS = { plan: 'blue', review: 'violet', limits: 'green', case: 'gold' };
+const dailyTask = (done, id, title) => `
   <li class="${done ? 'is-done' : ''}">
-    <span class="task-mark" aria-hidden="true">${done ? '✓' : ''}</span>
+    ${icon(id, TASK_COLORS[id])}
     <span>${title}${done ? '<span class="sr-only">, выполнено</span>' : ''}</span>
-    <span class="task-points">${right}</span>
+    <span class="task-points">${done ? '✓ ' : ''}+${S.DAILY_POINTS}</span>
   </li>`;
+const weekTask = (t, color) => `
+  <li class="week-task c-${color} ${t.done ? 'is-done' : ''}">
+    <span>${t.title}<span class="hint"> ${t.value} из ${t.goal}</span></span>
+    <span class="task-points">${t.done ? '✓ ' : ''}+${S.WEEK_POINTS}</span>
+    <span class="bar" aria-hidden="true"><span style="width:${(t.value / t.goal) * 100}%"></span></span>
+  </li>`;
+
+const tilesHtml = (title) => `
+  <section class="season-block">
+    <h2>${title}</h2>
+    <div class="tiles">
+      ${sectionList().slice(1).map(([id, name, note, color]) => `
+        <button class="tile card" data-tile="${id}">${icon(id, color)}<span class="lesson-title">${name}</span><span class="hint">${note}</span></button>`).join('')}
+    </div>
+  </section>`;
+
+/* Награда на экране: сколько очков добавилось или новый уровень.
+   Лежит вне #app, чтобы перерисовка не обрывала показ. */
+const toast = document.createElement('p');
+toast.className = 'toast';
+toast.setAttribute('role', 'status');
+document.body.append(toast);
+let toastTimer;
+let shown = null; // что было на экране в прошлый раз
+
+function celebrate(s) {
+  const before = shown;
+  shown = { start: s.start, points: s.points, level: s.level, lit: s.today.active };
+  if (!before || before.start !== s.start) return;
+  if (s.today.active && !before.lit) app.querySelector('.streak .flame')?.classList.add('ignite');
+  if (s.points <= before.points) return;
+  const levelUp = s.level > before.level;
+  toast.textContent = levelUp ? `Новый уровень: ${s.level}. ${s.title}` : `+${pts(s.points - before.points)}`;
+  toast.className = `toast is-shown ${levelUp ? 'is-level' : ''}`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toast.className = 'toast'; }, levelUp ? 3500 : 2000);
+}
 
 const openTradesHtml = (list) => (list.length ? `
   <section class="season-block">
@@ -1540,6 +1639,11 @@ const openTradesHtml = (list) => (list.length ? `
   </section>` : '');
 
 function bindSeasonLinks() {
+  app.querySelectorAll('[data-tile]').forEach((btn) => {
+    btn.onclick = () => {
+      openSection(btn.dataset.tile);
+    };
+  });
   app.querySelectorAll('[data-view]').forEach((btn) => {
     btn.onclick = () => go({ view: btn.dataset.view });
   });
@@ -1567,21 +1671,23 @@ function renderSeasonDay(s) {
     ${headerHtml()}
     <h1 tabindex="-1">Сезон дисциплины</h1>
     <p class="lead">День ${s.day} из ${S.SEASON_DAYS}</p>
+    ${streakCard(s)}
     ${levelCard(s)}
 
     <section class="season-block">
-      <h2>Сегодня</h2>
+      <h2>Сегодня <span class="today-points">${today.points} из 40 очков</span></h2>
       <div class="card season-today">
         <p class="limit ${stopped ? 'c-red' : 'c-gold'}">${stopped
           ? `<b>Дневной лимит исчерпан: ${today.losses} из ${limit}.</b> На сегодня торговля закончена, остальное завтра.`
-          : `Минусов сегодня: <b>${today.losses} из ${limit}</b>. Риск на сделку до <b>${num(risk)}%</b>.`}</p>
+          : `Минусов сегодня: <b>${today.losses} из ${limit}</b>. Риск на сделку до <b>${num(risk)}%</b>.`}
+          <span class="pips" aria-hidden="true">${Array.from({ length: limit }, (_, i) => `<i class="${i < today.losses ? 'is-used' : ''}"></i>`).join('')}</span></p>
         <button class="btn ${stopped || today.skip ? 'btn-soft' : ''}" data-view="s-plan">Новая сделка</button>
         ${today.opened.length ? '' : `<button class="btn btn-soft" data-skip aria-pressed="${today.skip}">${today.skip ? '✓ Сегодня без сделок' : 'Сегодня без сделок'}</button>`}
         <ul class="tasks">
-          ${taskRow(done.plan, today.skip ? 'Пауза вместо лишней сделки' : 'План до входа', '+10')}
-          ${taskRow(done.review, today.skip ? 'Разбирать нечего' : 'Закрытая сделка разобрана', '+10')}
-          ${taskRow(done.limits, today.broken ? 'Правила сегодня нарушены' : 'Свои правила соблюдены', '+10')}
-          ${taskRow(done.case, 'Кейс дня', '+10')}
+          ${dailyTask(done.plan, 'plan', today.skip ? 'Пауза вместо лишней сделки' : 'План до входа')}
+          ${dailyTask(done.review, 'review', today.skip ? 'Разбирать нечего' : 'Закрытая сделка разобрана')}
+          ${dailyTask(done.limits, 'limits', today.broken ? 'Правила сегодня нарушены' : 'Свои правила соблюдены')}
+          ${dailyTask(done.case, 'case', 'Кейс дня')}
         </ul>
         ${dailyCases ? `<button class="btn btn-soft" data-view="s-case">${done.case ? 'Посмотреть кейс дня' : 'Решить кейс дня'}</button>` : ''}
       </div>
@@ -1592,12 +1698,13 @@ function renderSeasonDay(s) {
     <section class="season-block">
       <h2>Задания недели ${s.weekNumber}</h2>
       <ul class="tasks card">
-        ${s.week.map((t) => taskRow(t.done, `${t.title}<span class="hint">${t.value} из ${t.goal}</span>`, `+${S.WEEK_POINTS}`)).join('')}
+        ${s.week.map((t, i) => weekTask(t, ['flame', 'green', 'violet'][i])).join('')}
       </ul>
     </section>
 
     <button class="btn btn-soft season-report" data-view="s-report">Отчёт: сделки по плану и без</button>
     <button class="btn btn-plain" data-view="s-rules">Изменить мои правила</button>
+    ${tilesHtml('Учиться и считать')}
     <p class="disclaimer">${esc(course.disclaimer)}</p>
     <button class="btn btn-plain reset" data-reset>Удалить сезон</button>`;
 
@@ -1618,10 +1725,12 @@ function renderSeasonEnd(s) {
     ${headerHtml()}
     <h1 tabindex="-1">Сезон ${s.n} завершён</h1>
     <p class="lead">Твоё звание: ${s.title}</p>
+    ${streakCard(s)}
     ${levelCard(s)}
     ${openTradesHtml(s.open)}
-    <button class="btn" data-new>Начать новый сезон</button>
+    <button class="btn season-new" data-new>Начать новый сезон</button>
     <button class="btn btn-soft season-report" data-view="s-report">Отчёт за сезон</button>
+    ${tilesHtml('Учиться и считать')}
     <p class="disclaimer">${esc(course.disclaimer)}</p>
     <button class="btn btn-plain reset" data-reset>Удалить сезон</button>`;
   bindSeasonLinks();
@@ -1856,13 +1965,13 @@ let shownDay = S.dayKey();
 document.addEventListener('visibilitychange', () => {
   if (document.hidden || shownDay === S.dayKey()) return;
   shownDay = S.dayKey();
-  if (history.state?.tab === 'season' || history.state?.view === 's-case') render();
+  if (history.state?.view === 's-case') render();
   else refreshRoot();
 });
 
 /* ---------- Навигация ----------
    Экран хранится в history.state, а не в адресе: в hash Telegram передаёт свои параметры.
-   Внизу истории лежит раздел (null — курс, { tab } — остальные), над ним один экран.
+   Внизу истории лежит раздел (null — главная с сезоном, { tab } — остальные), над ним один экран.
    Поэтому «Назад» ведёт в раздел. Исключение — карточка, открытая из теста (push): из неё
    «Назад» возвращает в тест. Вторая — вкладка, открытая кнопкой из урока (fromLesson):
    из неё «Назад» возвращает в урок. Третья — урок, открытый из кейса (from: 'case'). */
@@ -1873,7 +1982,7 @@ const PATTERN_VIEWS = ['card', 'test', 'result'];
 const viewSection = (view) => {
   if (PATTERN_VIEWS.includes(view)) return 'patterns';
   if (view === 'case') return 'trainer';
-  return view?.startsWith('s-') ? 'season' : 'course';
+  return !view || view.startsWith('s-') ? 'season' : 'course';
 };
 
 function go(state, { push = false } = {}) {
@@ -1905,9 +2014,9 @@ function renderRoot() {
   if (tab === 'tools') renderTools();
   else if (tab === 'glossary') renderGlossary();
   else if (tab === 'trainer') renderTrainer();
-  else if (tab === 'season') renderSeason();
   else if (tab === 'patterns') renderPatterns();
-  else renderHome();
+  else if (tab === 'course') renderHome();
+  else renderSeason();
 }
 
 function render() {
@@ -1919,7 +2028,7 @@ function render() {
     (patternScreen(state) || renderRoot)();
   } else if (view === 'case') {
     (caseScreen(state) || renderRoot)();
-  } else if (viewSection(view) === 'season') {
+  } else if (view && viewSection(view) === 'season') {
     (seasonScreen(state) || renderRoot)();
   } else {
     const lesson = lessons.find((l) => l.id === id);

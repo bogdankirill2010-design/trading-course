@@ -197,22 +197,36 @@ export function summary({ meta, days }, today) {
   let streak = 0;
   let best = 0;
   let freezes = FREEZES;
+  const marks = {}; // день → done, frozen, missed или today
   list.forEach((d, i) => {
-    if (d.active) streak += 1;
-    else if (i < index && streak && freezes) freezes -= 1;
-    else if (i < index) streak = 0;
+    if (d.active) {
+      streak += 1;
+      marks[d.date] = 'done';
+    } else if (i < index && streak && freezes) {
+      freezes -= 1;
+      marks[d.date] = 'frozen';
+    } else if (i < index) {
+      streak = 0;
+      marks[d.date] = 'missed';
+    } else marks[d.date] = 'today';
     best = Math.max(best, streak);
   });
 
   const points = list.reduce((sum, d) => sum + d.points, 0)
     + weeks.flat().filter((t) => t.done).length * WEEK_POINTS;
   const level = Math.min(1 + Math.floor(points / LEVEL_POINTS), LEVELS);
+  // Последние семь дней до сегодня, а у завершённого сезона до его конца.
+  const lastDay = list.at(-1).date;
+  const recent = Array.from({ length: 7 }, (_, i) => {
+    const date = addDays(lastDay, i - 6);
+    return { date, state: marks[date] || 'none', today: date === today, weekday: new Date(utc(date)).getUTCDay() };
+  });
   const end = addDays(season.date, SEASON_DAYS - 1);
   return {
     n: season.n, day: last + 1, finished: index >= SEASON_DAYS, start: season.date, end,
     today: dayState(days, trades, today),
     week: weeks.at(-1), weekNumber: weeks.length,
-    points, level, title: titleOf(level), streak, best, freezes,
+    points, level, title: titleOf(level), streak, best, freezes, recent,
     open: trades.filter((t) => !t.res),
     closed: trades.filter((t) => t.res && t.day >= season.date && t.day <= end),
   };
