@@ -1,3 +1,5 @@
+import * as S from './season.js';
+
 const CLOUD_TIMEOUT = 10000;
 const app = document.getElementById('app');
 
@@ -6,6 +8,7 @@ let lessons = [];
 let patterns = null; // { title, subtitle, cards, quiz } или null, если файл не загрузился
 let glossary = null; // { title, subtitle, groups } или null, если файл не загрузился
 let trainer = null; // { title, subtitle, cases } или null, если файл не загрузился
+let dailyCases = null; // кейсы дня для сезона или null, если файл не загрузился
 let tg = null; // Telegram.WebApp, если приложение открыто внутри Telegram
 
 /* ---------- Прогресс ----------
@@ -62,6 +65,14 @@ const sameProgress = (a, b) => {
     && ids.every((id) => JSON.stringify(a.items[id]) === JSON.stringify(b.items[id]));
 };
 
+// Показывает свежие данные после синхронизации. Открытый урок, тест, форму, словарь
+// и калькулятор не перерисовываем, чтобы не потерять ввод.
+function refreshRoot() {
+  const { view, tab } = history.state || {};
+  const choosingRules = tab === 'season' && app.querySelector('form') && !seasonNow();
+  if (lessons.length && !view && !['tools', 'glossary'].includes(tab) && !choosingRules) renderRoot();
+}
+
 /* Хранилище прогресса: localStorage и, внутри Telegram, CloudStorage.
    field — имя поля с записями в облаке. */
 function createStore({ localKey, resetKey, cloudKey, field }) {
@@ -104,8 +115,7 @@ function createStore({ localKey, resetKey, cloudKey, field }) {
         if (!sameProgress(merged, store)) {
           Object.assign(store, merged);
           saveLocal();
-          // Открытый урок, тест, словарь и калькулятор не перерисовываем, чтобы не потерять ввод.
-          if (lessons.length && !history.state?.view && !['tools', 'glossary'].includes(history.state?.tab)) renderRoot();
+          refreshRoot();
         }
         if (!sameProgress(merged, cloud)) {
           await cloudCall('setItem', cloudKey, JSON.stringify({ resetAt: merged.resetAt, [field]: merged.items }));
@@ -176,6 +186,7 @@ function syncCloud() {
   progress.sync();
   patternProgress.sync();
   caseProgress.sync();
+  syncSeason();
 }
 
 /* ---------- Текст ---------- */
@@ -413,8 +424,10 @@ function openMenu() {
   const passed = lessons.filter((l) => progress.items[l.id]).length;
   const learned = patterns?.cards.filter((c) => markOf(c.id) === 'learned').length;
   const solved = trainer?.cases.filter((c) => caseProgress.items[c.id]).length;
+  const season = seasonNow();
   const sections = [
     ['course', 'Основной курс', `Уроки: ${passed} из ${lessons.length}${patterns ? `, паттерны: ${learned} из ${patterns.cards.length}` : ''}`],
+    ['season', 'Сезон дисциплины', season ? `Уровень ${season.level}, серия: ${days(season.streak)}` : '30 дней, уровни и задания'],
     ['trainer', 'Тренажёр', trainer ? `Решено кейсов: ${solved} из ${trainer.cases.length}` : 'Учебные ситуации'],
     ['glossary', 'Словарь', 'Все термины курса'],
     ['tools', 'Инструменты', 'Калькулятор и чек-лист'],
@@ -463,6 +476,7 @@ function renderHome() {
     ${headerHtml('course')}
     <h1 tabindex="-1">${esc(course.title)}</h1>
     <p class="lead">${esc(course.subtitle)}</p>
+    ${seasonStripHtml()}
 
     <section class="progress card">
       <div class="progress-top">
@@ -491,6 +505,7 @@ function renderHome() {
     ${doneCount ? '<button class="btn btn-plain reset" data-reset>Сбросить прогресс</button>' : ''}`;
 
   bindHeader();
+  app.querySelector('[data-season]').onclick = () => openSection('season');
   app.querySelectorAll('[data-open]').forEach((btn) => {
     btn.onclick = () => go({ view: 'lesson', id: btn.dataset.open });
   });
@@ -1314,6 +1329,537 @@ function renderTools() {
   update();
 }
 
+/* ---------- Сезон дисциплины ----------
+   Правила подсчёта лежат в season.js, здесь хранение, синхронизация и экраны.
+   В облаке сводка лежит в ключе season, а каждый день в своём ключе season_ГГГГ-ММ-ДД:
+   одно значение CloudStorage вмещает только 4096 символов. */
+
+const SEASON_KEY = 'trading-course:season';
+const seasonStore = { meta: S.cleanMeta(null), days: {} };
+const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+try {
+  const saved = parse(localStorage.getItem(SEASON_KEY));
+  seasonStore.meta = S.cleanMeta(saved?.meta);
+  for (const [day, records] of Object.entries(saved?.days || {})) seasonStore.days[day] = S.cleanDay(records);
+} catch {
+  // Хранилище недоступно: сезон живёт до закрытия страницы.
+}
+
+function saveSeason() {
+  try {
+    localStorage.setItem(SEASON_KEY, JSON.stringify(seasonStore));
+  } catch {
+    // См. чтение выше.
+  }
+}
+
+// Дни, которые нужно сверить с облаком: текущий сезон и дни с ещё открытыми сделками.
+function seasonDays() {
+  const { meta: { season }, days } = seasonStore;
+  const keys = new Set(S.tradesOf(days).filter((t) => !t.res).map((t) => t.day));
+  if (season) {
+    const last = Math.min(S.daysBetween(season.date, S.dayKey()), S.SEASON_DAYS - 1);
+    for (let i = 0; i <= last; i += 1) keys.add(S.addDays(season.date, i));
+  }
+  return [...keys];
+}
+
+let seasonSyncing = false;
+let seasonSyncAgain = false;
+
+async function syncSeason() {
+  if (!supports('6.9') || !tg.CloudStorage) return;
+  if (seasonSyncing) {
+    seasonSyncAgain = true;
+    return;
+  }
+  seasonSyncing = true;
+  try {
+    do {
+      seasonSyncAgain = false;
+      const before = JSON.stringify(seasonStore);
+      const cloudMeta = S.cleanMeta(parse(await cloudCall('getItem', 'season')));
+      const meta = S.mergeMeta(seasonStore.meta, cloudMeta);
+      seasonStore.meta = meta;
+
+      const keys = seasonDays();
+      const cloud = keys.length ? await cloudCall('getItems', keys.map((day) => `season_${day}`)) : {};
+      // Пока ждали облако, могли появиться новые записи, поэтому берём свежее состояние.
+      const { resetAt } = seasonStore.meta;
+      const changed = [];
+      for (const day of new Set([...Object.keys(seasonStore.days), ...keys])) {
+        const cloudDay = S.cleanDay(parse(cloud[`season_${day}`]));
+        const merged = S.mergeDay(seasonStore.days[day], cloudDay, resetAt);
+        if (Object.keys(merged).length) seasonStore.days[day] = merged;
+        else delete seasonStore.days[day];
+        if (keys.includes(day) && !sameJson(merged, cloudDay)) changed.push([`season_${day}`, merged]);
+      }
+      if (JSON.stringify(seasonStore) !== before) {
+        saveSeason();
+        refreshRoot();
+      }
+      if (!sameJson(seasonStore.meta, cloudMeta)) await cloudCall('setItem', 'season', JSON.stringify(seasonStore.meta));
+      for (const [key, value] of changed) await cloudCall('setItem', key, JSON.stringify(value));
+    } while (seasonSyncAgain);
+  } catch (error) {
+    console.warn('Облако Telegram недоступно, сезон сохранён на устройстве:', error.message);
+  } finally {
+    seasonSyncing = false;
+  }
+}
+
+function putRecord(day, id, record) {
+  const records = seasonStore.days[day] || {};
+  // Время записи всегда растёт, даже если часы телефона перевели назад.
+  const at = Math.max(Date.now(), (records[id]?.at || 0) + 1, seasonStore.meta.resetAt + 1);
+  seasonStore.days[day] = S.cleanDay({ ...records, [id]: { ...record, at } });
+  saveSeason();
+  syncSeason();
+}
+
+function putMeta(change) {
+  const at = Math.max(Date.now(), seasonStore.meta.resetAt + 1);
+  const next = { ...seasonStore.meta, ...change };
+  if (change.season) next.season = { ...change.season, at };
+  if (change.rules) next.rules = { ...change.rules, at };
+  seasonStore.meta = S.cleanMeta(next);
+  saveSeason();
+  syncSeason();
+}
+
+const seasonRules = () => seasonStore.meta.rules || { limit: 3, risk: 1 };
+const seasonNow = () => (seasonStore.meta.season ? S.summary(seasonStore, S.dayKey()) : null);
+const days = (n) => `${n} ${plural(n, 'день', 'дня', 'дней')}`;
+const pts = (n) => `${n} ${plural(n, 'очко', 'очка', 'очков')}`;
+const money = (n) => `${n < 0 ? '−' : n > 0 ? '+' : ''}$${num(Math.abs(n))}`;
+const moneyColor = (n) => (n < 0 ? 'red' : n > 0 ? 'green' : undefined);
+const tradeName = (t) => `${t.sym || 'Сделка'}, ${t.side === 'long' ? 'лонг' : 'шорт'}`;
+const shortDay = (key) => key.split('-').reverse().slice(0, 2).join('.');
+
+// Выбор одного варианта кнопками. Внутри обычные radio, поэтому работает и с клавиатуры.
+const chips = (name, label, options, value) => `
+  <fieldset class="chips">
+    <legend>${label}</legend>
+    <div>${options.map(([id, text]) => `
+      <label class="chip"><input type="radio" name="${name}" value="${id}"${String(id) === String(value) ? ' checked' : ''}><span>${text}</span></label>`).join('')}</div>
+  </fieldset>`;
+
+const rulesFields = ({ limit, risk }) => `
+  ${chips('limit', 'Сколько минусов в день допускаю', [1, 2, 3, 4, 5].map((n) => [n, n]), limit)}
+  ${chips('risk', 'Максимальный риск на сделку', [0.5, 1, 1.5, 2].map((n) => [n, `${num(n)}%`]), risk)}`;
+const readRules = (form) => {
+  const data = new FormData(form);
+  return { limit: Number(data.get('limit')), risk: Number(data.get('risk')) };
+};
+
+const backButton = (text) => `<button class="back" data-back>‹ ${text}</button>`;
+const bindBack = () => { app.querySelector('[data-back]').onclick = goBack; };
+
+// Полоска на главном экране курса: сезон должен быть под рукой каждый день.
+function seasonStripHtml() {
+  const s = seasonNow();
+  const note = !s ? '30 дней, уровни и задания'
+    : s.finished ? 'Сезон завершён, посмотри итоги'
+      : `Серия: ${days(s.streak)}, сегодня ${s.today.points} из 40 очков`;
+  return `<button class="season-strip card" data-season>
+      <span><span class="lesson-title">Сезон дисциплины</span><span class="hint">${note}</span></span>
+      <span aria-hidden="true">›</span>
+    </button>`;
+}
+
+function renderSeason() {
+  const s = seasonNow();
+  if (!s) renderSeasonStart();
+  else if (s.finished) renderSeasonEnd(s);
+  else renderSeasonDay(s);
+  bindHeader();
+}
+
+function renderSeasonStart() {
+  app.innerHTML = `
+    ${headerHtml()}
+    <h1 tabindex="-1">Сезон дисциплины</h1>
+    <p class="lead">30 дней, чтобы научиться торговать по своим правилам. Очки дают за дисциплину, а не за прибыль и не за число сделок.</p>
+    <ol class="steps card season-how">
+      ${['Перед входом запиши план', 'После сделки отметь результат и честно ответь, следовал ли плану', 'Нет хорошей ситуации? День без сделок тоже приносит очки', 'Каждый день решай новый короткий кейс'].map((text, i) => `
+        <li><span class="step-num" aria-hidden="true">${i + 1}</span><span class="step-text">${text}</span></li>`).join('')}
+    </ol>
+    <form class="season-form card">
+      <h2>Мои правила</h2>
+      ${rulesFields(seasonRules())}
+      <button class="btn">Начать сезон</button>
+    </form>
+    <p class="disclaimer">Записи хранятся на твоём устройстве и в твоём облаке Telegram. Деньгами и биржей приложение не управляет.</p>`;
+
+  app.querySelector('form').onsubmit = (e) => {
+    e.preventDefault();
+    const { past } = seasonStore.meta;
+    putMeta({ rules: readRules(e.target), season: { n: (past.at(-1)?.n || 0) + 1, date: S.dayKey() } });
+    haptic('success');
+    render();
+  };
+}
+
+const levelCard = (s) => {
+  const inLevel = s.points - (s.level - 1) * S.LEVEL_POINTS;
+  const isMax = s.level === S.LEVELS;
+  return `
+    <section class="progress card">
+      <div class="progress-top">
+        <span>Уровень ${s.level} из ${S.LEVELS}</span>
+        <span class="right-count">${pts(s.points)}</span>
+      </div>
+      ${progressBar(isMax ? 100 : Math.round((inLevel / S.LEVEL_POINTS) * 100), 'До следующего уровня')}
+      <p class="hint level-note">${s.title}${isMax ? '. Это последний уровень' : `. До уровня ${s.level + 1}: ${pts(S.LEVEL_POINTS - inLevel)}`}</p>
+      <dl class="stats">
+        <div><dt>Серия</dt><dd>${days(s.streak)}</dd></div>
+        <div><dt>Лучшая</dt><dd>${days(s.best)}</dd></div>
+        <div><dt>Заморозки</dt><dd>${s.freezes}</dd></div>
+      </dl>
+    </section>`;
+};
+
+const taskRow = (done, title, right) => `
+  <li class="${done ? 'is-done' : ''}">
+    <span class="task-mark" aria-hidden="true">${done ? '✓' : ''}</span>
+    <span>${title}${done ? '<span class="sr-only">, выполнено</span>' : ''}</span>
+    <span class="task-points">${right}</span>
+  </li>`;
+
+const openTradesHtml = (list) => (list.length ? `
+  <section class="season-block">
+    <h2>Открытые сделки</h2>
+    <ol class="lessons card">
+      ${list.map((t) => `<li><button class="lesson trade" data-trade="${esc(t.id)}" data-day="${t.day}">
+        <span><span class="lesson-title">${esc(tradeName(t))}</span>
+        <span class="lesson-meta">${S.REASONS[t.why]}, риск ${num(t.risk)}%, ${shortDay(t.day)}</span></span>
+        <span class="trade-action">Закрыть</span>
+      </button></li>`).join('')}
+    </ol>
+  </section>` : '');
+
+function bindSeasonLinks() {
+  app.querySelectorAll('[data-view]').forEach((btn) => {
+    btn.onclick = () => go({ view: btn.dataset.view });
+  });
+  app.querySelectorAll('[data-trade]').forEach((btn) => {
+    btn.onclick = () => go({ view: 's-close', id: btn.dataset.trade, day: btn.dataset.day });
+  });
+  const reset = app.querySelector('[data-reset]');
+  if (reset) reset.onclick = async () => {
+    if (!(await ask('Удалить весь сезон: очки, сделки и отчёт? Вернуть их будет нельзя. Уроки, паттерны и тренажёр останутся.'))) return;
+    seasonStore.meta = { ...S.cleanMeta(null), resetAt: Math.max(Date.now(), seasonStore.meta.resetAt + 1) };
+    seasonStore.days = {};
+    saveSeason();
+    syncSeason();
+    render();
+  };
+}
+
+function renderSeasonDay(s) {
+  const { today } = s;
+  const { limit, risk } = seasonRules();
+  const stopped = today.losses >= limit;
+  const { done } = today;
+
+  app.innerHTML = `
+    ${headerHtml()}
+    <h1 tabindex="-1">Сезон дисциплины</h1>
+    <p class="lead">День ${s.day} из ${S.SEASON_DAYS}</p>
+    ${levelCard(s)}
+
+    <section class="season-block">
+      <h2>Сегодня</h2>
+      <div class="card season-today">
+        <p class="limit ${stopped ? 'c-red' : 'c-gold'}">${stopped
+          ? `<b>Дневной лимит исчерпан: ${today.losses} из ${limit}.</b> На сегодня торговля закончена, остальное завтра.`
+          : `Минусов сегодня: <b>${today.losses} из ${limit}</b>. Риск на сделку до <b>${num(risk)}%</b>.`}</p>
+        <button class="btn ${stopped || today.skip ? 'btn-soft' : ''}" data-view="s-plan">Новая сделка</button>
+        ${today.opened.length ? '' : `<button class="btn btn-soft" data-skip aria-pressed="${today.skip}">${today.skip ? '✓ Сегодня без сделок' : 'Сегодня без сделок'}</button>`}
+        <ul class="tasks">
+          ${taskRow(done.plan, today.skip ? 'Пауза вместо лишней сделки' : 'План до входа', '+10')}
+          ${taskRow(done.review, today.skip ? 'Разбирать нечего' : 'Закрытая сделка разобрана', '+10')}
+          ${taskRow(done.limits, today.broken ? 'Правила сегодня нарушены' : 'Свои правила соблюдены', '+10')}
+          ${taskRow(done.case, 'Кейс дня', '+10')}
+        </ul>
+        ${dailyCases ? `<button class="btn btn-soft" data-view="s-case">${done.case ? 'Посмотреть кейс дня' : 'Решить кейс дня'}</button>` : ''}
+      </div>
+    </section>
+
+    ${openTradesHtml(s.open)}
+
+    <section class="season-block">
+      <h2>Задания недели ${s.weekNumber}</h2>
+      <ul class="tasks card">
+        ${s.week.map((t) => taskRow(t.done, `${t.title}<span class="hint">${t.value} из ${t.goal}</span>`, `+${S.WEEK_POINTS}`)).join('')}
+      </ul>
+    </section>
+
+    <button class="btn btn-soft season-report" data-view="s-report">Отчёт: сделки по плану и без</button>
+    <button class="btn btn-plain" data-view="s-rules">Изменить мои правила</button>
+    <p class="disclaimer">${esc(course.disclaimer)}</p>
+    <button class="btn btn-plain reset" data-reset>Удалить сезон</button>`;
+
+  bindSeasonLinks();
+  const skip = app.querySelector('[data-skip]');
+  if (skip) skip.onclick = () => {
+    putRecord(S.dayKey(), 'skip', { k: 'skip', on: !today.skip });
+    if (!today.skip) haptic('success');
+    const y = window.scrollY;
+    renderSeason();
+    window.scrollTo(0, y);
+    app.querySelector('[data-skip]')?.focus({ preventScroll: true });
+  };
+}
+
+function renderSeasonEnd(s) {
+  app.innerHTML = `
+    ${headerHtml()}
+    <h1 tabindex="-1">Сезон ${s.n} завершён</h1>
+    <p class="lead">Твоё звание: ${s.title}</p>
+    ${levelCard(s)}
+    ${openTradesHtml(s.open)}
+    <button class="btn" data-new>Начать новый сезон</button>
+    <button class="btn btn-soft season-report" data-view="s-report">Отчёт за сезон</button>
+    <p class="disclaimer">${esc(course.disclaimer)}</p>
+    <button class="btn btn-plain reset" data-reset>Удалить сезон</button>`;
+  bindSeasonLinks();
+  app.querySelector('[data-new]').onclick = async () => {
+    if (!(await ask('Начать новый сезон? Очки пойдут с нуля, итог этого сезона сохранится. Отчёт будет уже по новым сделкам.'))) return;
+    putMeta({
+      past: [...seasonStore.meta.past.filter((p) => p.n !== s.n), { n: s.n, date: s.start, points: s.points }],
+      season: { n: s.n + 1, date: S.dayKey() },
+    });
+    render();
+  };
+}
+
+/* План сделки */
+function renderPlan() {
+  const { limit, risk } = seasonRules();
+  const { losses, opened } = seasonNow().today;
+  const full = Object.values(seasonStore.days[S.dayKey()] || {}).filter((r) => ['t', 'x'].includes(r.k)).length >= S.MAX_TRADES;
+
+  app.innerHTML = `
+    ${backButton('Сезон')}
+    <h1 tabindex="-1">План сделки</h1>
+    ${losses >= limit ? '<p class="note limit-note c-red"><b>Дневной лимит уже исчерпан.</b> По твоим правилам торговля на сегодня закончена. Если всё же войдёшь, запиши сделку честно: в отчёте она попадёт в нарушения.</p>' : ''}
+    ${full ? `<p class="status">Сегодня записано уже ${opened.length} ${plural(opened.length, 'сделка', 'сделки', 'сделок')}, больше ${S.MAX_TRADES} записей в день не помещается. Возможно, пора сделать паузу.</p>` : `
+    <form class="season-form card" novalidate>
+      <label class="field"><span>Монета</span><input name="sym" maxlength="12" autocomplete="off" autocapitalize="characters" placeholder="BTC"></label>
+      ${chips('side', 'Направление', [['long', 'Лонг'], ['short', 'Шорт']], 'long')}
+      ${chips('why', 'Почему вхожу', Object.entries(S.REASONS), '')}
+      <label class="field"><span>Риск, % депозита</span><input name="risk" inputmode="decimal" maxlength="6" autocomplete="off" value="${num(risk)}"></label>
+      <label class="check"><input type="checkbox" name="stop"><span><span class="check-title">Ставлю стоп сразу</span><span class="check-text">Знаю цену, при которой идея неверна.</span></span></label>
+      <label class="check"><input type="checkbox" name="late"><span><span class="check-title">Я уже вошёл без плана</span><span class="check-text">Записать всё равно стоит: отчёт покажет цену таких входов.</span></span></label>
+      <div class="plan-warnings" aria-live="polite"></div>
+      <button class="btn">Записать сделку</button>
+      <p class="form-error" role="alert"></p>
+    </form>`}`;
+  bindBack();
+  const form = app.querySelector('form');
+  if (!form) return;
+
+  const read = () => {
+    const data = new FormData(form);
+    return {
+      k: 't', sym: data.get('sym').trim().toUpperCase(), side: data.get('side'), why: data.get('why'),
+      risk: toNumber(data.get('risk')), stop: data.has('stop'), late: data.has('late'),
+    };
+  };
+  form.oninput = () => {
+    form.querySelector('.form-error').textContent = '';
+    const { risk: value } = read();
+    form.querySelector('.plan-warnings').innerHTML = value > risk
+      ? `<p class="calc-warning c-red">Твоё правило: не больше ${num(risk)}%. С таким риском сделка будет нарушением.</p>` : '';
+  };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const trade = read();
+    const error = !trade.why ? 'Выбери причину входа. Если её нет, лучше пропустить сделку.'
+      : !(trade.risk > 0 && trade.risk <= 100) ? 'Укажи риск числом от 0 до 100.' : '';
+    if (error) {
+      form.querySelector('.form-error').textContent = error;
+      return;
+    }
+    if (!trade.stop && !(await ask('Стоп не отмечен. Записать сделку как нарушение своих правил?'))) return;
+    if (!form.isConnected) return;
+    trade.v = [!trade.stop && 'stop', trade.risk > risk && 'risk', losses >= limit && 'limit'].filter(Boolean);
+    // Случайная часть нужна, чтобы сделки с двух устройств не получили один номер.
+    const id = `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    putRecord(S.dayKey(), id, trade);
+    haptic(trade.v.length ? 'warning' : 'success');
+    goBack();
+  };
+}
+
+/* Результат сделки */
+function renderClose({ id, day }) {
+  const trade = seasonStore.days[day][id];
+  app.innerHTML = `
+    ${backButton('Сезон')}
+    <h1 tabindex="-1">${esc(tradeName(trade))}</h1>
+    <p class="lead">${S.REASONS[trade.why]}, риск ${num(trade.risk)}%, открыта ${shortDay(day)}</p>
+    <form class="season-form card" novalidate>
+      ${chips('res', 'Результат', [['plus', 'Плюс'], ['minus', 'Минус'], ['zero', 'В ноль']], '')}
+      <label class="field" data-sum><span>Сумма с учётом комиссии, $</span><input name="sum" inputmode="decimal" maxlength="14" autocomplete="off" placeholder="Можно пропустить"></label>
+      ${chips('ok', 'Следовал плану?', [[1, 'Да'], [0, 'Нет']], '')}
+      <div data-err hidden>${chips('err', 'Что пошло не так', Object.entries(S.ERRORS), '')}</div>
+      <p class="hint">Честное «нет» очков не отнимает.</p>
+      <button class="btn">Закрыть сделку</button>
+      <p class="form-error" role="alert"></p>
+    </form>
+    <button class="btn btn-plain reset" data-delete>Удалить запись</button>`;
+  bindBack();
+  const form = app.querySelector('form');
+  form.oninput = () => {
+    const data = new FormData(form);
+    form.querySelector('.form-error').textContent = '';
+    form.querySelector('[data-err]').hidden = data.get('ok') !== '0';
+    form.querySelector('[data-sum]').hidden = data.get('res') === 'zero';
+  };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const data = new FormData(form);
+    const [res, ok, err] = ['res', 'ok', 'err'].map((name) => data.get(name));
+    const text = res === 'zero' ? '0' : data.get('sum').trim();
+    const sum = text ? toNumber(text) : null;
+    const error = !res ? 'Выбери результат.'
+      : Number.isNaN(sum) ? 'Сумму укажи числом без минуса или оставь поле пустым.'
+        : !ok ? 'Отметь, следовал ли плану.'
+          : ok === '0' && !err ? 'Выбери, что пошло не так.' : '';
+    if (error) {
+      form.querySelector('.form-error').textContent = error;
+      return;
+    }
+    putRecord(day, id, { ...trade, res, sum, ok: ok === '1', err, cd: S.dayKey() });
+    haptic('success');
+    goBack();
+  };
+  app.querySelector('[data-delete]').onclick = async () => {
+    if (!(await ask('Удалить запись о сделке?'))) return;
+    putRecord(day, id, { k: 'x' });
+    goBack();
+  };
+}
+
+/* Кейс дня */
+const caseOfDay = (s) => dailyCases[((s.n - 1) * S.SEASON_DAYS + s.day - 1) % dailyCases.length];
+
+function renderDailyCase(s) {
+  const today = S.dayKey();
+  const saved = seasonStore.days[today]?.case;
+  const item = dailyCases.find((c) => c.id === saved?.c) || caseOfDay(s);
+  app.innerHTML = `
+    ${backButton('Сезон')}
+    <header class="lesson-head"><h1 tabindex="-1">Кейс дня</h1><p class="hint">День ${s.day}</p></header>
+    <article class="content"><p>${rich(item.text)}</p></article>
+    ${questionHtml(item, 0, 0)}
+    <div class="finish"><button class="btn" data-home hidden>Вернуться в сезон</button></div>`;
+  const home = app.querySelector('[data-home]');
+  const box = app.querySelector('.question');
+  if (saved && item.options[saved.a]) {
+    revealAnswer(box, item, saved.a);
+    home.hidden = false;
+  } else {
+    bindQuestion(box, item, (ok, picked) => {
+      putRecord(today, 'case', { k: 'case', c: item.id, a: picked, ok });
+      home.hidden = false;
+    });
+  }
+  bindBack();
+  home.onclick = goBack;
+}
+
+/* Правила */
+function renderRules(s) {
+  const locked = s.today.losses >= seasonRules().limit;
+  app.innerHTML = `
+    ${backButton('Сезон')}
+    <h1 tabindex="-1">Мои правила</h1>
+    ${locked ? '<p class="note limit-note c-red">Сегодня лимит уже исчерпан, поэтому правила можно изменить завтра. Менять их в плохой день опаснее всего.</p>' : `
+    <form class="season-form card">
+      ${rulesFields(seasonRules())}
+      <p class="hint">Новые правила действуют для следующих сделок. Прошлые не пересчитываются.</p>
+      <button class="btn">Сохранить</button>
+    </form>`}`;
+  bindBack();
+  const form = app.querySelector('form');
+  if (form) form.onsubmit = (e) => {
+    e.preventDefault();
+    putMeta({ rules: readRules(form) });
+    goBack();
+  };
+}
+
+/* Отчёт */
+function renderReport(s) {
+  const r = S.report(s.closed);
+  const row = (text, g) => ({ text: `${text}: ${g.count}`, value: money(g.money), color: moneyColor(g.money) });
+  app.innerHTML = `
+    ${backButton('Сезон')}
+    <h1 tabindex="-1">Отчёт за сезон</h1>
+    ${!r.all.count ? '<p class="status">Пока нет закрытых сделок. Запиши план, а после сделки отметь результат, и здесь появится сравнение.</p>' : `
+      <div class="report">
+        ${tableBlock({
+          title: 'Сколько стоит дисциплина',
+          items: [row('По плану', r.plan), row('Не по плану', r.off)],
+          result: { text: 'Итог', value: money(r.all.money), color: moneyColor(r.all.money) || 'gold' },
+          caption: r.all.count < 10 ? 'Сделок пока мало, выводы делать рано. Картина станет яснее хотя бы после 10–20 записей.' : `Удачных сделок: ${Math.round((r.all.wins / r.all.count) * 100)}%.`,
+        })}
+        ${r.mistakes.length ? tableBlock({
+          title: 'Нарушения и ошибки',
+          items: r.mistakes.map((m) => row(m.name, m)),
+          caption: 'Если в сделке несколько нарушений, она учтена в каждой строке.',
+        }) : ''}
+      </div>
+      <section class="season-block">
+        <h2>Закрытые сделки</h2>
+        <ol class="lessons card">
+          ${[...s.closed].reverse().map((t) => `<li><button class="lesson trade" data-remove="${esc(t.id)}" data-day="${t.day}">
+            <span><span class="lesson-title">${esc(tradeName(t))}</span>
+            <span class="lesson-meta">${shortDay(t.day)}, ${S.byPlan(t) ? 'по плану' : 'не по плану'}</span></span>
+            <span class="${tone(moneyColor(S.profit(t)))} trade-sum">${t.sum === null ? (t.res === 'plus' ? 'плюс' : 'минус') : money(S.profit(t))}</span>
+          </button></li>`).join('')}
+        </ol>
+        <p class="hint report-hint">Ошибся в записи? Нажми на сделку, чтобы её удалить.</p>
+      </section>`}
+    <p class="disclaimer">${esc(course.disclaimer)}</p>`;
+  bindBack();
+  app.querySelectorAll('[data-remove]').forEach((btn) => {
+    btn.onclick = async () => {
+      if (!(await ask('Удалить запись о сделке? Очки и отчёт пересчитаются.'))) return;
+      putRecord(btn.dataset.day, btn.dataset.remove, { k: 'x' });
+      render();
+    };
+  });
+}
+
+function seasonScreen({ view, id, day }) {
+  const s = seasonNow();
+  if (!s) return null;
+  if (view === 's-report') return () => renderReport(s);
+  if (view === 's-close') {
+    const trade = seasonStore.days[day]?.[id];
+    return trade?.k === 't' && !trade.res ? () => renderClose({ id, day }) : null;
+  }
+  if (s.finished) return null;
+  if (view === 's-plan') return renderPlan;
+  if (view === 's-rules') return () => renderRules(s);
+  if (view === 's-case' && dailyCases) return () => renderDailyCase(s);
+  return null;
+}
+
+// Приложение могли оставить открытым до следующего дня.
+let shownDay = S.dayKey();
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || shownDay === S.dayKey()) return;
+  shownDay = S.dayKey();
+  if (history.state?.tab === 'season' || history.state?.view === 's-case') render();
+  else refreshRoot();
+});
+
 /* ---------- Навигация ----------
    Экран хранится в history.state, а не в адресе: в hash Telegram передаёт свои параметры.
    Внизу истории лежит раздел (null — курс, { tab } — остальные), над ним один экран.
@@ -1324,7 +1870,11 @@ function renderTools() {
 const PATTERN_VIEWS = ['card', 'test', 'result'];
 
 // Раздел, которому принадлежит внутренний экран.
-const viewSection = (view) => (PATTERN_VIEWS.includes(view) ? 'patterns' : view === 'case' ? 'trainer' : 'course');
+const viewSection = (view) => {
+  if (PATTERN_VIEWS.includes(view)) return 'patterns';
+  if (view === 'case') return 'trainer';
+  return view?.startsWith('s-') ? 'season' : 'course';
+};
 
 function go(state, { push = false } = {}) {
   if (history.state?.view && !push) history.replaceState(state, '');
@@ -1355,6 +1905,7 @@ function renderRoot() {
   if (tab === 'tools') renderTools();
   else if (tab === 'glossary') renderGlossary();
   else if (tab === 'trainer') renderTrainer();
+  else if (tab === 'season') renderSeason();
   else if (tab === 'patterns') renderPatterns();
   else renderHome();
 }
@@ -1368,6 +1919,8 @@ function render() {
     (patternScreen(state) || renderRoot)();
   } else if (view === 'case') {
     (caseScreen(state) || renderRoot)();
+  } else if (viewSection(view) === 'season') {
+    (seasonScreen(state) || renderRoot)();
   } else {
     const lesson = lessons.find((l) => l.id === id);
     if (lesson && view === 'done' && progress.items[id]) renderDone(lesson);
@@ -1459,9 +2012,10 @@ async function start() {
       console.warn(error);
       return null;
     });
-    const extra = Promise.all([optional('./patterns.json'), optional('./glossary.json'), optional('./cases.json')]);
+    const extra = Promise.all([optional('./patterns.json'), optional('./glossary.json'), optional('./cases.json'), optional('./season.json')]);
     ({ course, lessons } = await loadJson('./lessons.json'));
-    [patterns, glossary, trainer] = await extra;
+    [patterns, glossary, trainer, dailyCases] = await extra;
+    dailyCases = dailyCases?.cases || null;
     document.title = course.title;
     window.addEventListener('popstate', render);
     render();

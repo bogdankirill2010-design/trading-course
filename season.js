@@ -1,0 +1,237 @@
+/* Сезон дисциплины: данные, объединение и подсчёт очков. Без экранов.
+   Очки нигде не хранятся, они каждый раз считаются из записей. Поэтому объединение данных
+   с двух устройств не может их задвоить.
+
+   meta = { resetAt, season: { n, date, at }, rules: { limit, risk, at }, past: [{ n, date, points }] }
+   days = { '2026-12-26': { id: запись } }, у каждой записи есть at, при объединении берём последнюю:
+   - skip: { k: 'skip', on }            день без сделок
+   - case: { k: 'case', c, a, ok }      кейс дня
+   - t…:   { k: 't', … }                сделка, лежит в дне открытия; cd — день закрытия
+   - t…:   { k: 'x' }                   удалённая сделка */
+
+export const SEASON_DAYS = 30;
+export const LEVELS = 25;
+export const LEVEL_POINTS = 50;
+export const DAILY_POINTS = 10;
+export const WEEK_POINTS = 30;
+export const FREEZES = 2;
+export const MAX_TRADES = 15; // в день: записи дня должны поместиться в одно значение CloudStorage (4096 символов)
+
+export const REASONS = {
+  level: 'От уровня',
+  breakout: 'Пробой',
+  pattern: 'Паттерн',
+  trend: 'По тренду',
+  news: 'Новости',
+  other: 'Другое',
+};
+export const ERRORS = {
+  emotion: 'Вошёл на эмоциях',
+  stop: 'Подвинул или убрал стоп',
+  early: 'Закрыл раньше плана',
+  size: 'Увеличил объём',
+  other: 'Другое',
+};
+const VIOLATIONS = ['stop', 'risk', 'limit'];
+const TITLES = [[25, 'Железная дисциплина'], [20, 'Мастер плана'], [15, 'Стратег'], [10, 'Наблюдатель'], [5, 'Ученик'], [1, 'Новичок']];
+export const titleOf = (level) => TITLES.find(([from]) => level >= from)[1];
+
+/* ---------- Даты: ключ дня по местному времени ---------- */
+
+const pad = (n) => String(n).padStart(2, '0');
+export const dayKey = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const parts = (key) => key.split('-').map(Number);
+export const addDays = (key, n) => {
+  const [y, m, d] = parts(key);
+  return dayKey(new Date(y, m - 1, d + n, 12));
+};
+const utc = (key) => {
+  const [y, m, d] = parts(key);
+  return Date.UTC(y, m - 1, d);
+};
+export const daysBetween = (a, b) => Math.round((utc(b) - utc(a)) / 864e5);
+const isDay = (key) => /^\d{4}-\d{2}-\d{2}$/.test(key);
+
+/* ---------- Проверка данных: из хранилища может прийти что угодно ---------- */
+
+const finite = (n, min, max) => typeof n === 'number' && n >= min && n <= max;
+const flag = (value) => (value ? 1 : 0);
+
+function cleanRecord(r) {
+  if (!r || !finite(r.at, 1, Infinity)) return null;
+  const { at } = r;
+  if (r.k === 'skip') return { k: 'skip', at, on: flag(r.on) };
+  if (r.k === 'x') return { k: 'x', at };
+  if (r.k === 'case') {
+    return typeof r.c === 'string' && Number.isInteger(r.a) ? { k: 'case', at, c: r.c, a: r.a, ok: flag(r.ok) } : null;
+  }
+  if (r.k !== 't' || !finite(r.risk, 0, 100)) return null;
+  const trade = {
+    k: 't',
+    at,
+    sym: String(r.sym || '').slice(0, 12),
+    side: r.side === 'short' ? 'short' : 'long',
+    why: Object.hasOwn(REASONS, r.why) ? r.why : 'other',
+    risk: r.risk,
+    stop: flag(r.stop),
+    late: flag(r.late),
+    v: VIOLATIONS.filter((id) => Array.isArray(r.v) && r.v.includes(id)),
+  };
+  if (['plus', 'minus', 'zero'].includes(r.res) && isDay(r.cd)) {
+    trade.res = r.res;
+    trade.cd = r.cd;
+    trade.sum = finite(r.sum, 0, 1e12) ? r.sum : null;
+    trade.ok = flag(r.ok);
+    if (!trade.ok) trade.err = Object.hasOwn(ERRORS, r.err) ? r.err : 'other';
+  }
+  return trade;
+}
+
+export function cleanDay(raw) {
+  const day = {};
+  if (!raw || typeof raw !== 'object') return day;
+  for (const id of Object.keys(raw).sort()) {
+    const record = cleanRecord(raw[id]);
+    if (record) day[id] = record;
+  }
+  return day;
+}
+
+export function cleanMeta(raw) {
+  const meta = { resetAt: finite(raw?.resetAt, 0, Infinity) ? raw.resetAt : 0, season: null, rules: null, past: [] };
+  const { season: s, rules: r, past } = raw || {};
+  if (s && isDay(s.date) && finite(s.n, 1, 1e4) && finite(s.at, 1, Infinity)) meta.season = { n: s.n, date: s.date, at: s.at };
+  if (r && finite(r.limit, 1, 10) && finite(r.risk, 0.1, 100) && finite(r.at, 1, Infinity)) meta.rules = { limit: r.limit, risk: r.risk, at: r.at };
+  if (Array.isArray(past)) {
+    meta.past = past
+      .filter((p) => p && isDay(p.date) && finite(p.n, 1, 1e4) && finite(p.points, 0, 1e5))
+      .map((p) => ({ n: p.n, date: p.date, points: p.points }))
+      .slice(-24);
+  }
+  return meta;
+}
+
+/* ---------- Объединение двух устройств ---------- */
+
+export function mergeMeta(a, b) {
+  const resetAt = Math.max(a.resetAt, b.resetAt);
+  const alive = (x) => x && x.at > resetAt;
+  // Более поздний сезон важнее. Если начали один и тот же на двух устройствах, верен первый старт.
+  const season = [a.season, b.season].filter(alive)
+    .sort((x, y) => y.n - x.n || x.at - y.at)[0] || null;
+  const rules = [a.rules, b.rules].filter(alive).sort((x, y) => y.at - x.at)[0] || null;
+  const past = new Map();
+  for (const side of [a, b]) {
+    if (side.resetAt < resetAt) continue; // итоги до сброса больше не нужны
+    for (const p of side.past) if (!(past.get(p.n)?.points >= p.points)) past.set(p.n, p);
+  }
+  return { resetAt, season, rules, past: [...past.values()].sort((x, y) => x.n - y.n) };
+}
+
+export function mergeDay(a = {}, b = {}, resetAt = 0) {
+  const day = {};
+  for (const id of [...new Set([...Object.keys(a), ...Object.keys(b)])].sort()) {
+    const record = [a[id], b[id]].filter((r) => r && r.at > resetAt).sort((x, y) => y.at - x.at)[0];
+    if (record) day[id] = record;
+  }
+  return day;
+}
+
+/* ---------- Подсчёты ---------- */
+
+export const tradesOf = (days) => Object.keys(days).sort().flatMap((day) => Object.entries(days[day])
+  .filter(([, r]) => r.k === 't')
+  .map(([id, r]) => ({ ...r, id, day })));
+
+// Сделка по плану: план был до входа, правила соблюдены и сам человек говорит, что следовал плану.
+export const byPlan = (t) => Boolean(t.ok && !t.late && !t.v.length);
+export const profit = (t) => (t.res === 'minus' ? -1 : t.res === 'plus' ? 1 : 0) * (t.sum || 0);
+
+export const WEEK_TASKS = [
+  { id: 'active', title: '6 дней с отметкой', goal: 6 },
+  { id: 'clean', title: '5 дней без нарушений', goal: 5 },
+  { id: 'cases', title: '4 верных кейса дня', goal: 4 },
+];
+
+function dayState(days, trades, date) {
+  const records = days[date] || {};
+  const opened = trades.filter((t) => t.day === date);
+  const closed = trades.filter((t) => t.cd === date);
+  const skip = Boolean(records.skip?.on) && !opened.length;
+  const broken = opened.some((t) => t.v.length);
+  const done = {
+    plan: skip || opened.some((t) => !t.late),
+    review: skip || closed.length > 0,
+    limits: (skip || opened.length > 0) && !broken,
+    case: Boolean(records.case),
+  };
+  const active = Object.values(done).some(Boolean) || opened.length > 0;
+  return {
+    date, done, skip, broken, opened, closed, active,
+    caseRight: Boolean(records.case?.ok),
+    losses: closed.filter((t) => t.res === 'minus').length,
+    points: Object.values(done).filter(Boolean).length * DAILY_POINTS,
+  };
+}
+
+export function summary({ meta, days }, today) {
+  const { season } = meta;
+  const trades = tradesOf(days);
+  const index = Math.max(daysBetween(season.date, today), 0);
+  const last = Math.min(index, SEASON_DAYS - 1);
+  const list = Array.from({ length: last + 1 }, (_, i) => dayState(days, trades, addDays(season.date, i)));
+
+  // Две последние даты сезона входят в четвёртую неделю.
+  const weekOf = (i) => Math.min(Math.floor(i / 7), 3);
+  const weeks = Array.from({ length: weekOf(last) + 1 }, (_, w) => {
+    const week = list.filter((_, i) => weekOf(i) === w);
+    const count = {
+      active: week.filter((d) => d.active).length,
+      clean: week.filter((d) => d.active && !d.broken).length,
+      cases: week.filter((d) => d.caseRight).length,
+    };
+    return WEEK_TASKS.map((task) => ({ ...task, value: Math.min(count[task.id], task.goal), done: count[task.id] >= task.goal }));
+  });
+
+  // Пропущенный день прощает заморозка. Сегодняшний ещё не закончился, поэтому серию не обрывает.
+  let streak = 0;
+  let best = 0;
+  let freezes = FREEZES;
+  list.forEach((d, i) => {
+    if (d.active) streak += 1;
+    else if (i < index && streak && freezes) freezes -= 1;
+    else if (i < index) streak = 0;
+    best = Math.max(best, streak);
+  });
+
+  const points = list.reduce((sum, d) => sum + d.points, 0)
+    + weeks.flat().filter((t) => t.done).length * WEEK_POINTS;
+  const level = Math.min(1 + Math.floor(points / LEVEL_POINTS), LEVELS);
+  const end = addDays(season.date, SEASON_DAYS - 1);
+  return {
+    n: season.n, day: last + 1, finished: index >= SEASON_DAYS, start: season.date, end,
+    today: dayState(days, trades, today),
+    week: weeks.at(-1), weekNumber: weeks.length,
+    points, level, title: titleOf(level), streak, best, freezes,
+    open: trades.filter((t) => !t.res),
+    closed: trades.filter((t) => t.res && t.day >= season.date && t.day <= end),
+  };
+}
+
+export function report(closed) {
+  const group = (list) => ({
+    count: list.length,
+    wins: list.filter((t) => t.res === 'plus').length,
+    money: list.reduce((sum, t) => sum + profit(t), 0),
+  });
+  const reasonsOf = (t) => [
+    ...(t.late ? ['Без плана до входа'] : []),
+    ...t.v.map((id) => ({ stop: 'Без стопа', risk: 'Риск выше правила', limit: 'После дневного лимита' }[id])),
+    ...(t.ok ? [] : [ERRORS[t.err]]),
+  ];
+  const offPlan = closed.filter((t) => !byPlan(t));
+  const mistakes = [...new Set(offPlan.flatMap(reasonsOf))]
+    .map((name) => ({ name, ...group(offPlan.filter((t) => reasonsOf(t).includes(name))) }))
+    .sort((a, b) => a.money - b.money || b.count - a.count);
+  return { all: group(closed), plan: group(closed.filter(byPlan)), off: group(offPlan), mistakes };
+}
