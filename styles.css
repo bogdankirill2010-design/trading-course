@@ -351,3 +351,9 @@ html:has(.menu[open]) { overflow: hidden; }
 @keyframes slide-right { from { opacity: 0; transform: translateX(28px); } }
 @keyframes slide-left { from { opacity: 0; transform: translateX(-28px); } }
 @keyframes menu-in { from { transform: translateX(-100%); } }
+
+/* Тренажёр ситуаций */
+.right-count { color: var(--green); }
+.progress .all-right { margin-top: 12px; }
+.case-rule:not(:empty) { margin-top: 12px; }
+.case-rule b:not(.note-label) { color: var(--text); }

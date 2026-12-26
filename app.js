@@ -5,6 +5,7 @@ let course;
 let lessons = [];
 let patterns = null; // { title, subtitle, cards, quiz } или null, если файл не загрузился
 let glossary = null; // { title, subtitle, groups } или null, если файл не загрузился
+let trainer = null; // { title, subtitle, cases } или null, если файл не загрузился
 let tg = null; // Telegram.WebApp, если приложение открыто внутри Telegram
 
 /* ---------- Прогресс ----------
@@ -163,9 +164,18 @@ const patternProgress = createStore({
   field: 'items',
 });
 
+// Ключи записей: id кейса. Верный ответ — score 1, ошибка — 0; после повтора остаётся лучший.
+const caseProgress = createStore({
+  localKey: 'trading-course:cases',
+  resetKey: 'trading-course:cases-reset-at',
+  cloudKey: 'cases',
+  field: 'items',
+});
+
 function syncCloud() {
   progress.sync();
   patternProgress.sync();
+  caseProgress.sync();
 }
 
 /* ---------- Текст ---------- */
@@ -311,11 +321,11 @@ function chartBlock({ candles, zones = [], lines = [], segments = [], labels = [
   </figure>`;
 }
 
-/* ---------- Вопрос теста (общий для уроков и паттернов) ---------- */
+/* ---------- Вопрос теста (общий для уроков, паттернов и тренажёра) ---------- */
 
 const questionHtml = (q, qi, total, extra = '') => `
   <div class="question card">
-    <p class="hint">Вопрос ${qi + 1} из ${total}</p>
+    ${total ? `<p class="hint">Вопрос ${qi + 1} из ${total}</p>` : ''}
     <h3 id="q${qi}">${rich(q.question)}</h3>
     ${extra}
     <div class="options" role="group" aria-labelledby="q${qi}">
@@ -402,8 +412,10 @@ function openMenu() {
   const current = tab === 'patterns' ? 'course' : tab; // паттерны — вкладка основного курса
   const passed = lessons.filter((l) => progress.items[l.id]).length;
   const learned = patterns?.cards.filter((c) => markOf(c.id) === 'learned').length;
+  const solved = trainer?.cases.filter((c) => caseProgress.items[c.id]).length;
   const sections = [
     ['course', 'Основной курс', `Уроки: ${passed} из ${lessons.length}${patterns ? `, паттерны: ${learned} из ${patterns.cards.length}` : ''}`],
+    ['trainer', 'Тренажёр', trainer ? `Решено кейсов: ${solved} из ${trainer.cases.length}` : 'Учебные ситуации'],
     ['glossary', 'Словарь', 'Все термины курса'],
     ['tools', 'Инструменты', 'Калькулятор и чек-лист'],
   ];
@@ -490,13 +502,19 @@ function renderHome() {
   };
 }
 
+// Откуда открыли урок (state.from): надпись «Назад» в уроке и кнопка на экране итога.
+const LESSON_BACK = {
+  glossary: ['Словарь', 'К словарю'],
+  case: ['К кейсу', 'К кейсу'],
+};
+
 function renderLesson(lesson) {
   const index = lessons.indexOf(lesson);
   const answers = new Array(lesson.quiz.length).fill(null); // true / false после ответа
-  const { from } = history.state; // 'glossary', если урок открыли из словаря
+  const { from } = history.state;
 
   app.innerHTML = `
-    <button class="back" data-back>‹ ${from === 'glossary' ? 'Словарь' : 'Все уроки'}</button>
+    <button class="back" data-back>‹ ${LESSON_BACK[from]?.[0] || 'Все уроки'}</button>
     <header class="lesson-head">
       <h1 tabindex="-1">${esc(lesson.title)}</h1>
       <p class="hint">Урок ${index + 1} из ${lessons.length}, ${lesson.minutes} мин вместе с тестом</p>
@@ -562,7 +580,7 @@ function renderLesson(lesson) {
 function renderDone(lesson) {
   const { score, total } = progress.items[lesson.id];
   const { from } = history.state;
-  const homeLabel = from === 'glossary' ? 'К словарю' : 'К списку уроков';
+  const homeLabel = LESSON_BACK[from]?.[1] || 'К списку уроков';
   const index = lessons.indexOf(lesson);
   // Сначала следующий непройденный урок по порядку, затем пропущенные в начале.
   const next = [...lessons.slice(index + 1), ...lessons.slice(0, index)].find((l) => !progress.items[l.id]);
@@ -860,6 +878,146 @@ function patternScreen(state) {
   if (state.view === 'test' && quiz[state.q] && answersOk(state.answers, state.q)) return () => renderTest(state);
   if (state.view === 'result' && answersOk(state.answers, quiz.length)) return () => renderResult(state);
   return null;
+}
+
+/* ---------- Тренажёр ситуаций ---------- */
+
+const caseById = (id) => trainer.cases.find((c) => c.id === id);
+const isRight = (id) => caseProgress.items[id]?.score > 0;
+
+function renderTrainer() {
+  if (!trainer) {
+    app.innerHTML = `${headerHtml()}
+      <h1 tabindex="-1">Тренажёр ситуаций</h1>
+      <p class="status">Не удалось загрузить кейсы. Проверь интернет и открой курс ещё раз.</p>`;
+    bindHeader();
+    return;
+  }
+
+  const { cases } = trainer;
+  const solved = cases.filter((c) => caseProgress.items[c.id]);
+  const right = solved.filter((c) => isRight(c.id)).length;
+  const wrong = solved.filter((c) => !isRight(c.id)).map((c) => c.id);
+  const next = cases.find((c) => !caseProgress.items[c.id]);
+  const percent = Math.round((solved.length / cases.length) * 100);
+
+  app.innerHTML = `
+    ${headerHtml()}
+    <h1 tabindex="-1">${esc(trainer.title)}</h1>
+    <p class="lead">${esc(trainer.subtitle)}</p>
+
+    <section class="progress card">
+      <div class="progress-top">
+        <span>Решено ${solved.length} из ${cases.length}</span>
+        <span class="right-count">Верно: ${right}</span>
+      </div>
+      ${progressBar(percent, 'Решено кейсов')}
+      ${next ? `<button class="btn" data-start>${solved.length ? `Продолжить: кейс ${cases.indexOf(next) + 1}` : 'Начать'}</button>` : ''}
+      ${wrong.length ? `<button class="btn ${next ? 'btn-soft' : ''}" data-repeat>Повторить ошибки: ${wrong.length}</button>` : ''}
+      ${!next && !wrong.length ? '<p class="hint all-right">Все кейсы решены верно. Любой можно открыть и разобрать ещё раз.</p>' : ''}
+    </section>
+
+    <ol class="lessons card">
+      ${cases.map((c, i) => {
+        const done = Boolean(caseProgress.items[c.id]);
+        const ok = isRight(c.id);
+        return `<li><button class="lesson ${ok ? 'is-done' : done || c === next ? 'is-next' : ''}" data-case="${esc(c.id)}">
+          <span class="lesson-num" aria-hidden="true">${ok ? '✓' : done ? '↻' : i + 1}</span>
+          <span>
+            <span class="lesson-title">${esc(c.title)}</span>
+            <span class="lesson-meta">${esc(c.topic)}${done ? (ok ? ', решён верно' : ', была ошибка') : ''}</span>
+          </span>
+        </button></li>`;
+      }).join('')}
+    </ol>
+
+    <p class="disclaimer">${esc(course.disclaimer)}</p>
+    ${solved.length ? '<button class="btn btn-plain reset" data-reset>Сбросить прогресс тренажёра</button>' : ''}`;
+
+  bindHeader();
+  const start = app.querySelector('[data-start]');
+  if (start) start.onclick = () => go({ view: 'case', id: next.id });
+  const repeat = app.querySelector('[data-repeat]');
+  if (repeat) repeat.onclick = () => go({ view: 'case', id: wrong[0], deck: wrong });
+  app.querySelectorAll('[data-case]').forEach((btn) => {
+    btn.onclick = () => go({ view: 'case', id: btn.dataset.case });
+  });
+  const reset = app.querySelector('[data-reset]');
+  if (reset) reset.onclick = async () => {
+    if (!(await ask('Сбросить решённые кейсы тренажёра? Уроки и паттерны останутся.'))) return;
+    caseProgress.reset();
+    render();
+  };
+}
+
+/* Кейс. picked — выбранный ответ: лежит в history.state, поэтому не теряется при перезагрузке
+   и переходе в урок. deck — подборка для повтора ошибок. */
+function renderCase(item, { deck, picked }) {
+  const { cases } = trainer;
+  const index = cases.indexOf(item);
+  const lessonIndex = lessons.findIndex((l) => l.id === item.lesson);
+
+  // В подборке идём по порядку, иначе к ближайшему нерешённому кейсу, затем к пропущенным в начале.
+  const nextCase = () => (deck
+    ? caseById(deck[deck.indexOf(item.id) + 1])
+    : [...cases.slice(index + 1), ...cases.slice(0, index)].find((c) => !caseProgress.items[c.id]));
+
+  app.innerHTML = `
+    <div class="deck-top">
+      <button class="back" data-back>‹ Все кейсы</button>
+      <p class="counter">${deck ? `Повтор: ${deck.indexOf(item.id) + 1} из ${deck.length}` : `Кейс ${index + 1} из ${cases.length}`}</p>
+    </div>
+    <header class="lesson-head">
+      <h1 tabindex="-1">${esc(item.title)}</h1>
+      <p class="hint">${esc(item.topic)}</p>
+    </header>
+    <article class="content">${renderBlocks(item.blocks)}</article>
+    ${questionHtml(item, 0, 0)}
+    <div class="case-rule" aria-live="polite"></div>
+    <div class="finish">
+      ${lessonIndex >= 0 ? `<button class="btn btn-soft" data-lesson hidden>Повторить тему: урок ${lessonIndex + 1}</button>` : ''}
+      <button class="btn" data-next disabled>Следующий кейс</button>
+    </div>`;
+
+  const box = app.querySelector('.question');
+  const next = app.querySelector('[data-next]');
+  const lesson = app.querySelector('[data-lesson]');
+  const answered = (ok) => {
+    app.querySelector('.case-rule').innerHTML = `<p class="note"><b class="note-label">Вывод.</b> ${rich(item.rule)}</p>`;
+    if (lesson) lesson.hidden = ok;
+    next.disabled = false;
+    next.textContent = nextCase() ? 'Следующий кейс' : 'К итогам';
+  };
+
+  if (picked === undefined) {
+    bindQuestion(box, item, (ok, choice) => {
+      history.replaceState({ ...history.state, picked: choice }, '');
+      caseProgress.set(item.id, { score: ok ? 1 : 0, total: 1 });
+      answered(ok);
+    });
+  } else {
+    answered(revealAnswer(box, item, picked));
+  }
+
+  app.querySelector('[data-back]').onclick = goBack;
+  if (lesson) lesson.onclick = () => {
+    history.replaceState({ ...history.state, scroll: window.scrollY }, '');
+    go({ view: 'lesson', id: item.lesson, from: 'case' }, { push: true });
+  };
+  next.onclick = () => {
+    const following = nextCase();
+    if (following) go({ view: 'case', id: following.id, deck });
+    else goBack();
+  };
+}
+
+// Как и в паттернах, состояние могло сохраниться от старой версии кейсов.
+function caseScreen(state) {
+  const item = trainer && caseById(state.id);
+  if (!item) return null;
+  const deckOk = !state.deck || (state.deck.includes(state.id) && state.deck.every(caseById));
+  const pickedOk = state.picked === undefined || item.options[state.picked];
+  return deckOk && pickedOk ? () => renderCase(item, state) : null;
 }
 
 /* ---------- Словарь ---------- */
@@ -1161,9 +1319,12 @@ function renderTools() {
    Внизу истории лежит раздел (null — курс, { tab } — остальные), над ним один экран.
    Поэтому «Назад» ведёт в раздел. Исключение — карточка, открытая из теста (push): из неё
    «Назад» возвращает в тест. Вторая — вкладка, открытая кнопкой из урока (fromLesson):
-   из неё «Назад» возвращает в урок. */
+   из неё «Назад» возвращает в урок. Третья — урок, открытый из кейса (from: 'case'). */
 
 const PATTERN_VIEWS = ['card', 'test', 'result'];
+
+// Раздел, которому принадлежит внутренний экран.
+const viewSection = (view) => (PATTERN_VIEWS.includes(view) ? 'patterns' : view === 'case' ? 'trainer' : 'course');
 
 function go(state, { push = false } = {}) {
   if (history.state?.view && !push) history.replaceState(state, '');
@@ -1184,16 +1345,17 @@ function goBack() {
     history.back(); // экран перерисует popstate
   } else {
     // Вкладку восстановили сразу на внутреннем экране, и возвращаться в истории некуда.
-    history.replaceState(PATTERN_VIEWS.includes(view) ? { tab: 'patterns' } : null, '');
+    history.replaceState(sectionState(viewSection(view)), '');
     render();
   }
 }
 
 function renderRoot() {
-  const { tab, view } = history.state || {};
+  const { view, tab = viewSection(view) } = history.state || {};
   if (tab === 'tools') renderTools();
   else if (tab === 'glossary') renderGlossary();
-  else if (tab === 'patterns' || PATTERN_VIEWS.includes(view)) renderPatterns();
+  else if (tab === 'trainer') renderTrainer();
+  else if (tab === 'patterns') renderPatterns();
   else renderHome();
 }
 
@@ -1204,6 +1366,8 @@ function render() {
 
   if (PATTERN_VIEWS.includes(view)) {
     (patternScreen(state) || renderRoot)();
+  } else if (view === 'case') {
+    (caseScreen(state) || renderRoot)();
   } else {
     const lesson = lessons.find((l) => l.id === id);
     if (lesson && view === 'done' && progress.items[id]) renderDone(lesson);
@@ -1290,14 +1454,14 @@ async function loadJson(name) {
 async function start() {
   connectTelegram();
   try {
-    // Без карточек и словаря курс всё равно должен открыться, поэтому их ошибки не критичны.
+    // Без карточек, словаря и кейсов курс всё равно должен открыться, поэтому их ошибки не критичны.
     const optional = (name) => loadJson(name).catch((error) => {
       console.warn(error);
       return null;
     });
-    const extra = Promise.all([optional('./patterns.json'), optional('./glossary.json')]);
+    const extra = Promise.all([optional('./patterns.json'), optional('./glossary.json'), optional('./cases.json')]);
     ({ course, lessons } = await loadJson('./lessons.json'));
-    [patterns, glossary] = await extra;
+    [patterns, glossary, trainer] = await extra;
     document.title = course.title;
     window.addEventListener('popstate', render);
     render();
