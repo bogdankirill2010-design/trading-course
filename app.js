@@ -69,6 +69,8 @@ const sameProgress = (a, b) => {
 // и калькулятор не перерисовываем, чтобы не потерять ввод.
 function refreshRoot() {
   const { view, tab } = history.state || {};
+  rememberAwards(); // пришло с другого устройства, поздравляли там
+  if (lessons.length && view === 'profile') renderProfile();
   const choosingRules = (!tab || tab === 'season') && app.querySelector('form') && !seasonNow();
   if (lessons.length && !view && !['tools', 'glossary'].includes(tab) && !choosingRules) renderRoot();
 }
@@ -132,6 +134,7 @@ function createStore({ localKey, resetKey, cloudKey, field }) {
     const next = { ...record, at: Date.now() };
     store.items[id] = store.items[id] && !next.mark ? mergeRecords(store.items[id], next) : next;
     saveLocal();
+    queueMicrotask(noticeAwards);
     store.sync();
   };
 
@@ -397,6 +400,19 @@ const ICONS = {
   plan: '<path d="M14 5l5 5L9 20H4v-5zM12 7l5 5"/>',
   review: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
   limits: '<path d="M12 3l7.5 3v5.5c0 4.5-3 7.5-7.5 9.5-4.5-2-7.5-5-7.5-9.5V6z"/>',
+  user: '<circle cx="12" cy="8.5" r="4"/><path d="M4.5 20.5c1-4 4-6 7.5-6s6.5 2 7.5 6"/>',
+  flag: '<path d="M6 21V4h12l-3 4 3 4H6"/>',
+  pause: '<circle cx="12" cy="12" r="8.5"/><path d="M10 9v6M14 9v6"/>',
+  heart: '<path d="M12 20s-8-5-8-11a4.2 4.2 0 0 1 8-1.8A4.2 4.2 0 0 1 20 9c0 6-8 11-8 11z"/>',
+  calendar: '<rect x="4" y="5" width="16" height="15" rx="2.5"/><path d="M4 10h16M8.5 3v4M15.5 3v4M9 15l2 2 4-4"/>',
+  cap: '<path d="M2 9l10-5 10 5-10 5zM6 11.5V16c3 3 9 3 12 0v-4.5M22 9v6"/>',
+  patterns: '<path d="M8 3v4M8 15v6M5.5 7h5v8h-5zM16 4v5M16 17v3M13.5 9h5v8h-5z"/>',
+  sprout: '<path d="M12 21v-9M12 12c0-4-3-6.5-7.5-6.5C4.500 9.500 7 12 12 12zM12 15c0-3.500 2.500-5.500 7.500-5.500 0 3.500-2.500 5.500-7.500 5.500z"/>',
+  eye: '<path d="M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z"/><circle cx="12" cy="12" r="3"/>',
+  compass: '<circle cx="12" cy="12" r="9"/><path d="M16 8l-2.500 5.500L8 16l2.500-5.500z"/>',
+  crown: '<path d="M4.500 19h15M4.500 15.500L3 7l5 4 4-6 4 6 5-4-1.500 8.500z"/>',
+  gem: '<path d="M7 4h10l4 6-9 10.500L3 10zM3 10h18M9 10l3 10.500L15 10"/>',
+  lock: '<rect x="5" y="11" width="14" height="9.500" rx="2.500"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   case: '<path d="M9.5 18h5M10.5 21h3M12 3a6 6 0 0 0-3.5 11c.7.6 1 1.2 1 2h5c0-.8.3-1.4 1-2A6 6 0 0 0 12 3z"/>',
 };
 const icon = (name, color) => `<span class="icon c-${color}" aria-hidden="true"><svg viewBox="0 0 24 24">${ICONS[name]}</svg></span>`;
@@ -441,10 +457,12 @@ const headerHtml = (tabs) => `
         <button class="tab" data-tab="${id}"${id === tabs ? ' aria-current="page"' : ''}>${name}</button>`).join('')}
     </nav>` : ''}
     ${flameButton()}
+    ${profileButton()}
   </header>`;
 
 function bindHeader() {
   app.querySelector('[data-menu]').onclick = openMenu;
+  app.querySelector('[data-profile]').onclick = () => go({ view: 'profile' });
   app.querySelector('[data-flame]').onclick = () => {
     if (history.state?.tab) openSection('season');
     else window.scrollTo({ top: 0 });
@@ -1450,6 +1468,7 @@ function putRecord(day, id, record) {
   const at = Math.max(Date.now(), (records[id]?.at || 0) + 1, seasonStore.meta.resetAt + 1);
   seasonStore.days[day] = S.cleanDay({ ...records, [id]: { ...record, at } });
   saveSeason();
+  queueMicrotask(noticeAwards);
   syncSeason();
 }
 
@@ -1458,6 +1477,7 @@ function putMeta(change) {
   const next = { ...seasonStore.meta, ...change };
   if (change.season) next.season = { ...change.season, at };
   if (change.rules) next.rules = { ...change.rules, at };
+  if (change.cover) next.cover = { ...change.cover, at };
   seasonStore.meta = S.cleanMeta(next);
   saveSeason();
   syncSeason();
@@ -1610,7 +1630,27 @@ const toast = document.createElement('p');
 toast.className = 'toast';
 toast.setAttribute('role', 'status');
 document.body.append(toast);
+let toasts = [];
+let toastKind = null; // что показано сейчас
 let toastTimer;
+
+function nextToast() {
+  clearTimeout(toastTimer);
+  const next = toasts.shift();
+  toastKind = next?.kind || null;
+  toast.className = next ? `toast is-shown is-${next.kind}` : 'toast';
+  if (!next) return;
+  toast.textContent = next.text;
+  toastTimer = setTimeout(nextToast, next.time);
+}
+
+// Очки заменяют друг друга, а новый уровень и достижения показываются по очереди.
+function showToast(text, kind, time) {
+  if (kind === 'points') toasts = toasts.filter((t) => t.kind !== 'points');
+  toasts.push({ text, kind, time });
+  if (!toastKind || (kind === 'points' && toastKind === 'points')) nextToast();
+}
+
 let shown = null; // что было на экране в прошлый раз
 
 function celebrate(s) {
@@ -1619,11 +1659,8 @@ function celebrate(s) {
   if (!before || before.start !== s.start) return;
   if (s.today.active && !before.lit) app.querySelector('.streak .flame')?.classList.add('ignite');
   if (s.points <= before.points) return;
-  const levelUp = s.level > before.level;
-  toast.textContent = levelUp ? `Новый уровень: ${s.level}. ${s.title}` : `+${pts(s.points - before.points)}`;
-  toast.className = `toast is-shown ${levelUp ? 'is-level' : ''}`;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { toast.className = 'toast'; }, levelUp ? 3500 : 2000);
+  if (s.level > before.level) showToast(`Новый уровень: ${s.level}. ${s.title}`, 'level', 3500);
+  else showToast(`+${pts(s.points - before.points)}`, 'points', 2000);
 }
 
 const openTradesHtml = (list) => (list.length ? `
@@ -1652,7 +1689,7 @@ function bindSeasonLinks() {
   });
   const reset = app.querySelector('[data-reset]');
   if (reset) reset.onclick = async () => {
-    if (!(await ask('Удалить весь сезон: очки, сделки и отчёт? Вернуть их будет нельзя. Уроки, паттерны и тренажёр останутся.'))) return;
+    if (!(await ask('Удалить сезон со всей историей: очки, сделки, отчёт, прошлые сезоны и награды за дисциплину? Вернуть их будет нельзя. Уроки, паттерны и тренажёр останутся.'))) return;
     seasonStore.meta = { ...S.cleanMeta(null), resetAt: Math.max(Date.now(), seasonStore.meta.resetAt + 1) };
     seasonStore.days = {};
     saveSeason();
@@ -1737,7 +1774,8 @@ function renderSeasonEnd(s) {
   app.querySelector('[data-new]').onclick = async () => {
     if (!(await ask('Начать новый сезон? Очки пойдут с нуля, итог этого сезона сохранится. Отчёт будет уже по новым сделкам.'))) return;
     putMeta({
-      past: [...seasonStore.meta.past.filter((p) => p.n !== s.n), { n: s.n, date: s.start, points: s.points }],
+      past: [...seasonStore.meta.past.filter((p) => p.n !== s.n), { n: s.n, date: s.start, points: s.points, best: s.best }],
+      awards: S.joinAwards(seasonStore.meta.awards, S.seasonAwards(s.totals)),
       season: { n: s.n + 1, date: S.dayKey() },
     });
     render();
@@ -1969,6 +2007,185 @@ document.addEventListener('visibilitychange', () => {
   else refreshRoot();
 });
 
+/* ---------- Профиль ----------
+   Достижения не хранятся, а считаются из прогресса и записей сезона. Исключение — прошлые сезоны
+   (seasonStore.meta.awards): их дни в облаке больше не сверяются. */
+
+const BOT_URL = 'https://t.me/girotradingcourse_bot';
+const SEEN_KEY = 'trading-course:awards-seen'; // только на устройстве: какие достижения уже видели в профиле
+
+const AWARD_LOOK = {
+  start: ['flag', 'green'], wait: ['pause', 'blue'], honest: ['heart', 'red'], keep: ['limits', 'green'],
+  head: ['case', 'gold'], days20: ['calendar', 'violet'], lesson: ['course', 'blue'], course: ['cap', 'green'],
+  patterns: ['patterns', 'gold'], trainer: ['trainer', 'violet'],
+};
+const TITLE_ICONS = { 1: 'sprout', 5: 'course', 10: 'eye', 15: 'compass', 20: 'crown', 25: 'gem' };
+
+// Все достижения: { id, title, text, value, goal, done }.
+function awardGroups() {
+  const totals = seasonNow()?.totals || {};
+  const old = seasonStore.meta.awards;
+  const award = (id, title, text, count, goal) => ({ id, title, text, goal, value: Math.min(count, goal), done: count >= goal });
+  const passed = lessons.filter((l) => progress.items[l.id]).length;
+  return [
+    ['Дисциплина', S.AWARDS.map((a) => award(a.id, a.title, a.text, old.includes(a.id) ? a.goal : totals[a.value] || 0, a.goal))],
+    ['Обучение', [
+      award('lesson', 'Первый урок', 'Пройти любой урок', passed, 1),
+      award('course', 'Выпускник', 'Пройти весь курс', passed, lessons.length),
+      ...(patterns ? [award('patterns', 'Острый глаз', 'Выучить все паттерны', patterns.cards.filter((c) => markOf(c.id) === 'learned').length, patterns.cards.length)] : []),
+      ...(trainer ? [award('trainer', 'Точный расчёт', 'Верно решить все кейсы тренажёра', trainer.cases.filter((c) => isRight(c.id)).length, trainer.cases.length)] : []),
+    ]],
+  ];
+}
+const earnedAwards = () => awardGroups().flatMap(([, list]) => list).filter((a) => a.done);
+
+let seenAwards = [];
+try {
+  const saved = parse(localStorage.getItem(SEEN_KEY));
+  if (Array.isArray(saved)) seenAwards = saved;
+} catch {
+  // Хранилище недоступно: точка на аватаре просто появится снова.
+}
+
+let knownAwards = null; // что уже получено в этом запуске; null — данные ещё не загружены
+const rememberAwards = () => { if (knownAwards) knownAwards = earnedAwards().map((a) => a.id); };
+
+// Вызывается после каждого действия человека: поздравляет с новыми достижениями.
+function noticeAwards() {
+  if (!knownAwards) return;
+  const fresh = earnedAwards().filter((a) => !knownAwards.includes(a.id));
+  rememberAwards();
+  fresh.forEach((a) => showToast(`Достижение: ${a.title}`, 'award', 3000));
+}
+
+const tgUser = () => tg?.initDataUnsafe?.user;
+const userName = () => tgUser()?.first_name || 'Трейдер';
+// Буква или силуэт лежит под фото и виден, если фото нет или оно не загрузилось.
+function avatarHtml() {
+  const user = tgUser();
+  const letter = user?.first_name && [...user.first_name][0].toUpperCase();
+  const photo = /^https:/.test(user?.photo_url || '') ? `<img src="${esc(user.photo_url)}" alt="" referrerpolicy="no-referrer">` : '';
+  return `<span class="avatar" aria-hidden="true">${letter ? esc(letter) : `<svg viewBox="0 0 24 24">${ICONS.user}</svg>`}${photo}</span>`;
+}
+app.addEventListener('error', (e) => {
+  if (e.target.matches?.('.avatar img')) e.target.remove();
+}, true);
+
+function profileButton() {
+  const fresh = earnedAwards().some((a) => !seenAwards.includes(a.id));
+  return `<button class="profile-btn" data-profile aria-label="Профиль${fresh ? ', есть новое достижение' : ''}">${avatarHtml()}${fresh ? '<span class="dot"></span>' : ''}</button>`;
+}
+
+// Telegram подключается уже после первого показа, тогда подставляем имя и фото.
+function showUser() {
+  app.querySelectorAll('.avatar').forEach((el) => { el.outerHTML = avatarHtml(); });
+  const name = app.querySelector('[data-name]');
+  if (name) name.textContent = userName();
+}
+
+function awardHtml(a) {
+  const [name, color] = AWARD_LOOK[a.id] || ['season', 'flame'];
+  const fresh = a.done && !seenAwards.includes(a.id);
+  return `<li class="award card c-${color} ${a.done ? 'is-done' : ''}">
+    ${a.id.startsWith('streak') ? flameSvg(a.goal, a.done) : icon(name, color)}
+    <span class="lesson-title">${a.title}</span>
+    <span class="hint">${a.text}</span>
+    ${a.done ? `<span class="award-state">${fresh ? 'Новое!' : '✓ Получено'}</span>`
+      : `<span class="award-state">${a.value} из ${a.goal}</span><span class="bar" aria-hidden="true"><span style="width:${(a.value / a.goal) * 100}%"></span></span>`}
+  </li>`;
+}
+
+function renderProfile() {
+  const s = seasonNow();
+  const { past, cover } = seasonStore.meta;
+  const top = Math.max(s?.level || 0, ...past.map((p) => S.levelOf(p.points)));
+  const best = Math.max(s?.best || 0, ...past.map((p) => p.best));
+  const titles = [...S.TITLES].reverse();
+  // Пока карточку не выбрали, на обложке самое высокое звание.
+  const current = titles.find(([from]) => from === cover?.from && from <= top) || titles.findLast(([from]) => from <= top);
+  const color = current ? levelColor(current[0]) : 'blue';
+  const groups = awardGroups();
+  const all = groups.flatMap(([, list]) => list);
+  const got = all.filter((a) => a.done).length;
+  const older = past.filter((p) => p.n !== s?.n).reverse();
+
+  app.innerHTML = `
+    ${backButton('Назад')}
+    <section class="cover card c-${color}">
+      ${avatarHtml()}
+      <h1 tabindex="-1" data-name>${esc(userName())}</h1>
+      <p class="level-title">${current ? current[1] : 'Сезон ещё не начат'}</p>
+      ${s ? `<p class="hint">Сезон ${s.n}, уровень ${s.level}, ${pts(s.points)}</p>` : ''}
+      <dl class="stats">
+        <div><dt>Серия</dt><dd>${s?.streak || 0}</dd></div>
+        <div><dt>Рекорд</dt><dd>${best}</dd></div>
+        <div><dt>Награды</dt><dd>${got}/${all.length}</dd></div>
+      </dl>
+    </section>
+    ${s ? '<button class="btn" data-share>Поделиться успехами</button><p class="hint share-hint">В сообщении будут серия, уровень и число наград. Сделок и сумм там нет.</p>'
+      : '<button class="btn" data-start>Начать сезон</button>'}
+
+    <section class="season-block">
+      <h2>Карточки званий</h2>
+      <p class="hint block-hint">Открываются с уровнем в сезоне. Нажми на открытую, чтобы поставить её на обложку.</p>
+      <div class="ranks">
+        ${titles.map(([from, title]) => {
+          const open = from <= top;
+          return `<button class="rank-card card c-${levelColor(from)}" data-cover="${from}" ${open ? `aria-pressed="${from === current[0]}"` : 'disabled'}>
+            ${icon(open ? TITLE_ICONS[from] : 'lock', levelColor(from))}
+            <span class="rank-name">${title}</span>
+            <span class="hint">Уровень ${from}</span>
+          </button>`;
+        }).join('')}
+      </div>
+    </section>
+
+    ${groups.map(([name, list]) => `
+      <section class="season-block">
+        <h2>${name} <span class="today-points">${list.filter((a) => a.done).length} из ${list.length}</span></h2>
+        <ul class="awards">${list.map(awardHtml).join('')}</ul>
+      </section>`).join('')}
+
+    ${older.length ? `<section class="season-block">
+      <h2>Прошлые сезоны</h2>
+      <ul class="tasks card past">
+        ${older.map((p) => {
+          const level = S.levelOf(p.points);
+          return `<li>${icon(TITLE_ICONS[S.TITLES.find(([from]) => level >= from)[0]], levelColor(level))}
+            <span>Сезон ${p.n}: ${S.titleOf(level)}<span class="hint">С ${shortDay(p.date)}.${p.date.slice(0, 4)}, уровень ${level}${p.best ? `, рекорд ${days(p.best)}` : ''}</span></span>
+            <span class="task-points">${pts(p.points)}</span></li>`;
+        }).join('')}
+      </ul>
+    </section>` : ''}`;
+
+  bindBack();
+  app.querySelectorAll('[data-cover]').forEach((btn) => {
+    btn.onclick = () => {
+      const { scrollY } = window;
+      putMeta({ cover: { from: Number(btn.dataset.cover) } });
+      renderProfile();
+      window.scrollTo(0, scrollY);
+      app.querySelector(`[data-cover="${btn.dataset.cover}"]`).focus({ preventScroll: true });
+    };
+  });
+  const begin = app.querySelector('[data-start]');
+  if (begin) begin.onclick = () => go(null);
+  const share = app.querySelector('[data-share]');
+  if (share) share.onclick = () => {
+    const text = `🔥 Серия: ${days(s.streak)}\nУровень ${s.level}, звание «${s.title}»\nНаграды: ${got} из ${all.length}\n\nТоргую по своим правилам в «Сезоне дисциплины». Присоединяйся!`;
+    const url = `https://t.me/share/url?url=${encodeURIComponent(BOT_URL)}&text=${encodeURIComponent(text)}`;
+    if (tg) tg.openTelegramLink(url);
+    else window.open(url, '_blank', 'noopener');
+  };
+
+  seenAwards = [...new Set([...seenAwards, ...all.filter((a) => a.done).map((a) => a.id)])];
+  try {
+    localStorage.setItem(SEEN_KEY, JSON.stringify(seenAwards));
+  } catch {
+    // См. чтение выше.
+  }
+}
+
 /* ---------- Навигация ----------
    Экран хранится в history.state, а не в адресе: в hash Telegram передаёт свои параметры.
    Внизу истории лежит раздел (null — главная с сезоном, { tab } — остальные), над ним один экран.
@@ -1982,7 +2199,7 @@ const PATTERN_VIEWS = ['card', 'test', 'result'];
 const viewSection = (view) => {
   if (PATTERN_VIEWS.includes(view)) return 'patterns';
   if (view === 'case') return 'trainer';
-  return !view || view.startsWith('s-') ? 'season' : 'course';
+  return !view || view === 'profile' || view.startsWith('s-') ? 'season' : 'course';
 };
 
 function go(state, { push = false } = {}) {
@@ -2024,7 +2241,9 @@ function render() {
   const state = history.state || {};
   const { view, id } = state;
 
-  if (PATTERN_VIEWS.includes(view)) {
+  if (view === 'profile') {
+    renderProfile();
+  } else if (PATTERN_VIEWS.includes(view)) {
     (patternScreen(state) || renderRoot)();
   } else if (view === 'case') {
     (caseScreen(state) || renderRoot)();
@@ -2095,6 +2314,7 @@ function connectTelegram() {
     }
     tg.ready();
     tg.expand();
+    showUser();
     syncBackButton();
     syncCloud();
     // Вернулись в приложение: за это время могли пройти урок на другом устройстве.
@@ -2126,6 +2346,8 @@ async function start() {
     [patterns, glossary, trainer, dailyCases] = await extra;
     dailyCases = dailyCases?.cases || null;
     document.title = course.title;
+    knownAwards = [];
+    rememberAwards();
     window.addEventListener('popstate', render);
     render();
   } catch (error) {

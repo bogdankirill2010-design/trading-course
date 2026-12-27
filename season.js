@@ -2,7 +2,10 @@
    Очки нигде не хранятся, они каждый раз считаются из записей. Поэтому объединение данных
    с двух устройств не может их задвоить.
 
-   meta = { resetAt, season: { n, date, at }, rules: { limit, risk, at }, past: [{ n, date, points }] }
+   meta = { resetAt, season: { n, date, at }, rules: { limit, risk, at }, past: [{ n, date, points, best }],
+            awards: [id], cover: { from, at } }
+     awards — достижения завершённых сезонов, у текущего они считаются из записей;
+     cover — карточка звания, выбранная для профиля (from — её уровень)
    days = { '2026-12-26': { id: запись } }, у каждой записи есть at, при объединении берём последнюю:
    - skip: { k: 'skip', on }            день без сделок
    - case: { k: 'case', c, a, ok }      кейс дня
@@ -33,8 +36,28 @@ export const ERRORS = {
   other: 'Другое',
 };
 const VIOLATIONS = ['stop', 'risk', 'limit'];
-const TITLES = [[25, 'Железная дисциплина'], [20, 'Мастер плана'], [15, 'Стратег'], [10, 'Наблюдатель'], [5, 'Ученик'], [1, 'Новичок']];
+export const TITLES = [[25, 'Железная дисциплина'], [20, 'Мастер плана'], [15, 'Стратег'], [10, 'Наблюдатель'], [5, 'Ученик'], [1, 'Новичок']];
 export const titleOf = (level) => TITLES.find(([from]) => level >= from)[1];
+export const levelOf = (points) => Math.min(1 + Math.floor(points / LEVEL_POINTS), LEVELS);
+
+/* Достижения сезона: value — поле из summary().totals. За число сделок и прибыль наград нет.
+   id потом не меняй: по нему хранятся достижения прошлых сезонов. */
+export const AWARDS = [
+  { id: 'start', title: 'Первый шаг', text: 'Отметить первый день', value: 'active', goal: 1 },
+  { id: 'streak3', title: 'Разогрев', text: '3 дня подряд', value: 'best', goal: 3 },
+  { id: 'streak7', title: 'Неделя огня', text: '7 дней подряд', value: 'best', goal: 7 },
+  { id: 'streak14', title: 'Не остановить', text: '14 дней подряд', value: 'best', goal: 14 },
+  { id: 'streak30', title: 'Вечный огонь', text: 'Весь сезон без пропусков', value: 'best', goal: 30 },
+  { id: 'wait', title: 'Умею ждать', text: '5 дней без сделок за сезон', value: 'waits', goal: 5 },
+  { id: 'honest', title: 'Честный ответ', text: 'Признать сделку не по плану', value: 'honest', goal: 1 },
+  { id: 'keep', title: 'Держу слово', text: '10 дней по своим правилам за сезон', value: 'kept', goal: 10 },
+  { id: 'head', title: 'Холодная голова', text: '10 верных кейсов дня за сезон', value: 'cases', goal: 10 },
+  { id: 'days20', title: 'Выдержка', text: '20 дней с отметкой за сезон', value: 'active', goal: 20 },
+];
+// Порядок всегда как в списке, иначе одинаковые данные двух устройств выглядели бы разными.
+const awardList = (ids) => AWARDS.map((a) => a.id).filter((id) => ids.includes(id));
+export const seasonAwards = (totals) => AWARDS.filter((a) => totals[a.value] >= a.goal).map((a) => a.id);
+export const joinAwards = (a, b) => awardList([...a, ...b]);
 
 /* ---------- Даты: ключ дня по местному времени ---------- */
 
@@ -98,16 +121,18 @@ export function cleanDay(raw) {
 }
 
 export function cleanMeta(raw) {
-  const meta = { resetAt: finite(raw?.resetAt, 0, Infinity) ? raw.resetAt : 0, season: null, rules: null, past: [] };
-  const { season: s, rules: r, past } = raw || {};
+  const meta = { resetAt: finite(raw?.resetAt, 0, Infinity) ? raw.resetAt : 0, season: null, rules: null, past: [], awards: [], cover: null };
+  const { season: s, rules: r, past, awards, cover } = raw || {};
   if (s && isDay(s.date) && finite(s.n, 1, 1e4) && finite(s.at, 1, Infinity)) meta.season = { n: s.n, date: s.date, at: s.at };
   if (r && finite(r.limit, 1, 10) && finite(r.risk, 0.1, 100) && finite(r.at, 1, Infinity)) meta.rules = { limit: r.limit, risk: r.risk, at: r.at };
   if (Array.isArray(past)) {
     meta.past = past
       .filter((p) => p && isDay(p.date) && finite(p.n, 1, 1e4) && finite(p.points, 0, 1e5))
-      .map((p) => ({ n: p.n, date: p.date, points: p.points }))
+      .map((p) => ({ n: p.n, date: p.date, points: p.points, best: finite(p.best, 0, SEASON_DAYS) ? p.best : 0 }))
       .slice(-24);
   }
+  if (Array.isArray(awards)) meta.awards = awardList(awards);
+  if (cover && TITLES.some(([from]) => from === cover.from) && finite(cover.at, 1, Infinity)) meta.cover = { from: cover.from, at: cover.at };
   return meta;
 }
 
@@ -120,12 +145,14 @@ export function mergeMeta(a, b) {
   const season = [a.season, b.season].filter(alive)
     .sort((x, y) => y.n - x.n || x.at - y.at)[0] || null;
   const rules = [a.rules, b.rules].filter(alive).sort((x, y) => y.at - x.at)[0] || null;
+  const cover = [a.cover, b.cover].filter(alive).sort((x, y) => y.at - x.at)[0] || null;
+  const awards = joinAwards(...[a, b].map((side) => (side.resetAt < resetAt ? [] : side.awards)));
   const past = new Map();
   for (const side of [a, b]) {
     if (side.resetAt < resetAt) continue; // итоги до сброса больше не нужны
     for (const p of side.past) if (!(past.get(p.n)?.points >= p.points)) past.set(p.n, p);
   }
-  return { resetAt, season, rules, past: [...past.values()].sort((x, y) => x.n - y.n) };
+  return { resetAt, season, rules, past: [...past.values()].sort((x, y) => x.n - y.n), awards, cover };
 }
 
 export function mergeDay(a = {}, b = {}, resetAt = 0) {
@@ -214,7 +241,7 @@ export function summary({ meta, days }, today) {
 
   const points = list.reduce((sum, d) => sum + d.points, 0)
     + weeks.flat().filter((t) => t.done).length * WEEK_POINTS;
-  const level = Math.min(1 + Math.floor(points / LEVEL_POINTS), LEVELS);
+  const level = levelOf(points);
   // Последние семь дней до сегодня, а у завершённого сезона до его конца.
   const lastDay = list.at(-1).date;
   const recent = Array.from({ length: 7 }, (_, i) => {
@@ -222,13 +249,23 @@ export function summary({ meta, days }, today) {
     return { date, state: marks[date] || 'none', today: date === today, weekday: new Date(utc(date)).getUTCDay() };
   });
   const end = addDays(season.date, SEASON_DAYS - 1);
+  const closed = trades.filter((t) => t.res && t.day >= season.date && t.day <= end);
+  const count = (test) => list.filter(test).length;
   return {
     n: season.n, day: last + 1, finished: index >= SEASON_DAYS, start: season.date, end,
     today: dayState(days, trades, today),
     week: weeks.at(-1), weekNumber: weeks.length,
     points, level, title: titleOf(level), streak, best, freezes, recent,
     open: trades.filter((t) => !t.res),
-    closed: trades.filter((t) => t.res && t.day >= season.date && t.day <= end),
+    closed,
+    totals: {
+      best,
+      active: count((d) => d.active),
+      waits: count((d) => d.skip),
+      kept: count((d) => d.done.limits),
+      cases: count((d) => d.caseRight),
+      honest: closed.filter((t) => !t.ok).length,
+    },
   };
 }
 
