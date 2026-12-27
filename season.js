@@ -5,7 +5,7 @@
    meta = { resetAt, season: { n, date, at }, rules: { limit, risk, at }, past: [{ n, date, points, best }],
             awards: [id], cover: { from, at } }
      awards — достижения завершённых сезонов, у текущего они считаются из записей;
-     cover — обложка профиля (from — уровень звания или id легендарной награды)
+     cover — обложка профиля (from — id звания или легендарной награды)
    days = { '2026-12-26': { id: запись } }, у каждой записи есть at, при объединении берём последнюю:
    - skip: { k: 'skip', on }            день без сделок
    - case: { k: 'case', c, a, ok }      кейс дня
@@ -13,8 +13,8 @@
    - t…:   { k: 'x' }                   удалённая сделка */
 
 export const SEASON_DAYS = 30;
-export const LEVELS = 25;
-export const LEVEL_POINTS = 50;
+export const STEPS = 25; // ступени сезона, каждый сезон с нуля
+export const STEP_POINTS = 50;
 export const DAILY_POINTS = 10;
 export const WEEK_POINTS = 30;
 export const FREEZES = 2;
@@ -36,9 +36,29 @@ export const ERRORS = {
   other: 'Другое',
 };
 const VIOLATIONS = ['stop', 'risk', 'limit'];
-export const TITLES = [[25, 'Железная дисциплина'], [20, 'Мастер плана'], [15, 'Стратег'], [10, 'Наблюдатель'], [5, 'Ученик'], [1, 'Новичок']];
-export const titleOf = (level) => TITLES.find(([from]) => level >= from)[1];
-export const levelOf = (points) => Math.min(1 + Math.floor(points / LEVEL_POINTS), LEVELS);
+export const stepOf = (points) => Math.min(1 + Math.floor(points / STEP_POINTS), STEPS);
+
+/* Личный уровень: растёт от опыта и не сбрасывается с новым сезоном. xp — сколько опыта нужно.
+   id потом не меняй: по нему хранится обложка профиля. */
+export const RANKS = [
+  { id: 'r1', title: 'Новичок', xp: 0 },
+  { id: 'r2', title: 'Ученик', xp: 150 },
+  { id: 'r3', title: 'Наблюдатель', xp: 500 },
+  { id: 'r4', title: 'Аналитик', xp: 1100 },
+  { id: 'r5', title: 'Стратег', xp: 2000 },
+  { id: 'r6', title: 'Штурман', xp: 3200 },
+  { id: 'r7', title: 'Мастер плана', xp: 4800 },
+  { id: 'r8', title: 'Железная дисциплина', xp: 6800 },
+  { id: 'r9', title: 'Гроссмейстер', xp: 9200 },
+  { id: 'r10', title: 'Легенда', xp: 12000 },
+];
+// Опыт: очки всех сезонов один к одному, остальное по таблице. Награды — по редкости.
+export const XP = { lesson: 20, card: 5, case: 10, award: { 1: 20, 2: 50, 3: 100, 4: 250 } };
+export function rankOf(xp) {
+  const index = RANKS.findLastIndex((r) => xp >= r.xp);
+  const next = RANKS[index + 1];
+  return { ...RANKS[index], level: index + 1, next, part: next ? (xp - RANKS[index].xp) / (next.xp - RANKS[index].xp) : 1 };
+}
 
 /* Достижения сезона: value — поле из summary().totals, tier — редкость от 1 до 4.
    Сделки засчитываются только по плану и не больше AWARD_TRADES в день на каждое направление:
@@ -81,7 +101,7 @@ export function seasonAwards(totals, old = []) {
   return lordsOf(ids) === LORDS.length ? joinAwards(ids, ['market']) : ids;
 }
 
-const coverExists = (from) => TITLES.some(([level]) => level === from) || isLegend(from);
+const coverExists = (from) => RANKS.some((r) => r.id === from) || isLegend(from);
 
 /* ---------- Даты: ключ дня по местному времени ---------- */
 
@@ -153,7 +173,7 @@ export function cleanMeta(raw) {
     meta.past = past
       .filter((p) => p && isDay(p.date) && finite(p.n, 1, 1e4) && finite(p.points, 0, 1e5))
       .map((p) => ({ n: p.n, date: p.date, points: p.points, best: finite(p.best, 0, SEASON_DAYS) ? p.best : 0 }))
-      .slice(-24);
+      .slice(-36);
   }
   if (Array.isArray(awards)) meta.awards = awardList(awards);
   if (cover && coverExists(cover.from) && finite(cover.at, 1, Infinity)) meta.cover = { from: cover.from, at: cover.at };
@@ -269,7 +289,7 @@ export function summary({ meta, days }, today) {
 
   const points = list.reduce((sum, d) => sum + d.points, 0)
     + weeks.flat().filter((t) => t.done).length * WEEK_POINTS;
-  const level = levelOf(points);
+  const step = stepOf(points);
   // Последние семь дней до сегодня, а у завершённого сезона до его конца.
   const lastDay = list.at(-1).date;
   const recent = Array.from({ length: 7 }, (_, i) => {
@@ -295,7 +315,7 @@ export function summary({ meta, days }, today) {
     n: season.n, day: last + 1, finished: index >= SEASON_DAYS, start: season.date, end,
     today: dayState(days, trades, today),
     week: weeks.at(-1), weekNumber: weeks.length,
-    points, level, title: titleOf(level), streak, best, freezes, recent,
+    points, step, streak, best, freezes, recent,
     open: trades.filter((t) => !t.res),
     closed,
     totals: {

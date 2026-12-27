@@ -439,7 +439,7 @@ function sectionList() {
   const solved = trainer?.cases.filter((c) => caseProgress.items[c.id]).length;
   const season = seasonNow();
   return [
-    ['season', 'Сезон дисциплины', season ? `Уровень ${season.level}, серия: ${days(season.streak)}` : '30 дней, уровни и задания', 'flame'],
+    ['season', 'Сезон дисциплины', season ? `Ступень ${season.step} из ${S.STEPS}, серия: ${days(season.streak)}` : '30 дней, ступени и задания', 'flame'],
     ['course', 'Курс для новичков', `Уроки: ${passed} из ${lessons.length}${patterns ? `, паттерны: ${learned} из ${patterns.cards.length}` : ''}`, 'green'],
     ['trainer', 'Тренажёр', trainer ? `Решено кейсов: ${solved} из ${trainer.cases.length}` : 'Учебные ситуации', 'violet'],
     ['glossary', 'Словарь', 'Все термины курса', 'blue'],
@@ -1551,28 +1551,43 @@ function renderSeasonStart() {
   };
 }
 
-// Цвет звания: чем выше, тем горячее.
-const LEVEL_COLORS = [[25, 'red'], [20, 'flame'], [15, 'gold'], [10, 'violet'], [5, 'green'], [1, 'blue']];
-const levelColor = (level) => LEVEL_COLORS.find(([from]) => level >= from)[1];
+// Цвет ступени: чем выше, тем горячее.
+const STEP_COLORS = [[25, 'red'], [20, 'flame'], [15, 'gold'], [10, 'violet'], [5, 'green'], [1, 'blue']];
+const stepColor = (step) => STEP_COLORS.find(([from]) => step >= from)[1];
 
-const levelCard = (s) => {
-  const inLevel = s.points - (s.level - 1) * S.LEVEL_POINTS;
-  const isMax = s.level === S.LEVELS;
-  const part = isMax ? 1 : inLevel / S.LEVEL_POINTS;
+const stepCard = (s) => {
+  const inStep = s.points - (s.step - 1) * S.STEP_POINTS;
+  const isMax = s.step === S.STEPS;
+  const part = isMax ? 1 : inStep / S.STEP_POINTS;
   return `
-    <section class="rank card c-${levelColor(s.level)}">
-      <svg class="ring" viewBox="0 0 72 72" role="img" aria-label="Уровень ${s.level} из ${S.LEVELS}">
+    <section class="rank card c-${stepColor(s.step)}">
+      <svg class="ring" viewBox="0 0 72 72" role="img" aria-label="Ступень ${s.step} из ${S.STEPS}">
         <circle cx="36" cy="36" r="31"/>
         <circle class="ring-value" cx="36" cy="36" r="31" pathLength="100" stroke-dasharray="${part * 100} 100"${part ? '' : ' visibility="hidden"'}/>
-        <text x="36" y="45" text-anchor="middle">${s.level}</text>
+        <text x="36" y="45" text-anchor="middle">${s.step}</text>
       </svg>
       <div>
-        <p class="level-title">${s.title}</p>
+        <p class="level-title">Ступень ${s.step} из ${S.STEPS}</p>
         <p class="level-points">${pts(s.points)}</p>
-        <p class="hint">${isMax ? 'Это последний уровень' : `До уровня ${s.level + 1}: ${pts(S.LEVEL_POINTS - inLevel)}`}</p>
+        <p class="hint">${isMax ? 'Все ступени сезона пройдены' : `До ступени ${s.step + 1}: ${pts(S.STEP_POINTS - inStep)}`}</p>
       </div>
     </section>`;
 };
+
+// Личный уровень под ступенью сезона, нажатие открывает профиль.
+const rankCard = () => {
+  const r = myRank();
+  return `
+    <button class="near my-rank card c-${RANK_LOOK[r.id][1]}" data-to-profile>
+      ${picture(RANK_LOOK[r.id][0])}
+      <span>
+        <span class="near-label">Личный уровень ${r.level} из ${S.RANKS.length}</span>
+        <span class="lesson-title">${r.title}</span>
+        ${rankBar(r)}
+      </span>
+    </button>`;
+};
+const rankBar = (r) => `<span class="near-bar"><span class="bar" aria-hidden="true"><span style="width:${r.part * 100}%"></span></span>${r.next ? `${num(r.xp)} из ${num(r.next.xp)}` : num(r.xp)}</span>`;
 
 const WEEKDAYS = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
 const DAY_STATES = { done: ['✓', 'засчитан'], frozen: ['❄', 'заморозка'], missed: ['✕', 'пропущен'], today: ['', 'сегодня, ещё не засчитан'], none: ['', 'до начала сезона'] };
@@ -1625,7 +1640,7 @@ const tilesHtml = (title) => `
     </div>
   </section>`;
 
-/* Награда на экране: сколько очков добавилось или новый уровень.
+/* Награда на экране: сколько очков добавилось или новая ступень.
    Лежит вне #app, чтобы перерисовка не обрывала показ. */
 const toast = document.createElement('p');
 toast.className = 'toast';
@@ -1645,7 +1660,7 @@ function nextToast() {
   toastTimer = setTimeout(nextToast, next.time);
 }
 
-// Очки заменяют друг друга, новый уровень показывается после них.
+// Очки заменяют друг друга, новая ступень показывается после них.
 function showToast(text, kind, time) {
   if (kind === 'points') toasts = toasts.filter((t) => t.kind !== 'points');
   toasts.push({ text, kind, time });
@@ -1656,11 +1671,11 @@ let shown = null; // что было на экране в прошлый раз
 
 function celebrate(s) {
   const before = shown;
-  shown = { start: s.start, points: s.points, level: s.level, lit: s.today.active };
+  shown = { start: s.start, points: s.points, step: s.step, lit: s.today.active };
   if (!before || before.start !== s.start) return;
   if (s.today.active && !before.lit) app.querySelector('.streak .flame')?.classList.add('ignite');
   if (s.points <= before.points) return;
-  if (s.level > before.level) showToast(`Новый уровень: ${s.level}. ${s.title}`, 'level', 3500);
+  if (s.step > before.step) showToast(`Новая ступень: ${s.step} из ${S.STEPS}`, 'level', 3000);
   else showToast(`+${pts(s.points - before.points)}`, 'points', 2000);
 }
 
@@ -1677,6 +1692,8 @@ const openTradesHtml = (list) => (list.length ? `
   </section>` : '');
 
 function bindSeasonLinks() {
+  const toProfile = app.querySelector('[data-to-profile]');
+  if (toProfile) toProfile.onclick = () => go({ view: 'profile' });
   app.querySelectorAll('[data-tile]').forEach((btn) => {
     btn.onclick = () => {
       openSection(btn.dataset.tile);
@@ -1690,7 +1707,7 @@ function bindSeasonLinks() {
   });
   const reset = app.querySelector('[data-reset]');
   if (reset) reset.onclick = async () => {
-    if (!(await ask('Удалить сезон со всей историей: очки, сделки, отчёт, прошлые сезоны и награды за дисциплину? Вернуть их будет нельзя. Уроки, паттерны и тренажёр останутся.'))) return;
+    if (!(await ask('Удалить сезон со всей историей: очки, сделки, отчёт, прошлые сезоны и награды за дисциплину? Личный уровень снизится. Вернуть это будет нельзя. Уроки, паттерны и тренажёр останутся.'))) return;
     seasonStore.meta = { ...S.cleanMeta(null), resetAt: Math.max(Date.now(), seasonStore.meta.resetAt + 1) };
     seasonStore.days = {};
     saveSeason();
@@ -1710,7 +1727,8 @@ function renderSeasonDay(s) {
     <h1 tabindex="-1">Сезон дисциплины</h1>
     <p class="lead">День ${s.day} из ${S.SEASON_DAYS}</p>
     ${streakCard(s)}
-    ${levelCard(s)}
+    ${stepCard(s)}
+    ${rankCard()}
 
     <section class="season-block">
       <h2>Сегодня <span class="today-points">${today.points} из 40 очков</span></h2>
@@ -1762,9 +1780,10 @@ function renderSeasonEnd(s) {
   app.innerHTML = `
     ${headerHtml()}
     <h1 tabindex="-1">Сезон ${s.n} завершён</h1>
-    <p class="lead">Твоё звание: ${s.title}</p>
+    <p class="lead">Пройдено ступеней: ${s.step} из ${S.STEPS}</p>
     ${streakCard(s)}
-    ${levelCard(s)}
+    ${stepCard(s)}
+    ${rankCard()}
     ${openTradesHtml(s.open)}
     <button class="btn season-new" data-new>Начать новый сезон</button>
     <button class="btn btn-soft season-report" data-view="s-report">Отчёт за сезон</button>
@@ -2024,7 +2043,11 @@ const AWARD_LOOK = {
   head: ['penguin', 'blue'], days20: ['anchor', 'blue'], sniper: ['target', 'night'], samurai: ['swords', 'night'], oracle: ['orb', 'violet'],
   lesson: ['book', 'blue'], patterns: ['candles', 'night'], trainer: ['puzzle', 'night'], course: ['cap', 'amber'],
 };
-const TITLE_ART = { 1: 'sprout', 5: 'book', 10: 'eye', 15: 'rook', 20: 'crown', 25: 'gem' };
+// Рисунок и цвет звания.
+const RANK_LOOK = {
+  r1: ['sprout', 'blue'], r2: ['book', 'green'], r3: ['eye', 'violet'], r4: ['lens', 'blue'], r5: ['rook', 'gold'],
+  r6: ['compass', 'green'], r7: ['crown', 'flame'], r8: ['gem', 'blue'], r9: ['knight', 'red'], r10: ['legend', 'gold'],
+};
 const medalOf = (a) => medal(...AWARD_LOOK[a.id], a.tier);
 document.body.insertAdjacentHTML('beforeend', DEFS);
 
@@ -2052,6 +2075,19 @@ function awardGroups() {
 const allAwards = () => awardGroups().flatMap(([, , list]) => list);
 const earnedAwards = () => allAwards().filter((a) => a.done);
 
+// Личный уровень тоже не хранится, а считается из всего прогресса.
+function myRank() {
+  const s = seasonNow();
+  const seasons = seasonStore.meta.past.filter((p) => p.n !== s?.n).reduce((sum, p) => sum + p.points, s?.points || 0);
+  const count = (items, test) => Object.values(items).filter(test).length;
+  const xp = seasons
+    + lessons.filter((l) => progress.items[l.id]).length * S.XP.lesson
+    + count(patternProgress.items, (r) => r.mark === 'learned') * S.XP.card
+    + count(caseProgress.items, (r) => r.score > 0) * S.XP.case
+    + earnedAwards().reduce((sum, a) => sum + S.XP.award[a.tier], 0);
+  return { ...S.rankOf(xp), xp };
+}
+
 let seenAwards = [];
 try {
   const saved = parse(localStorage.getItem(SEEN_KEY));
@@ -2061,14 +2097,21 @@ try {
 }
 
 let knownAwards = null; // что уже получено в этом запуске; null — данные ещё не загружены
-const rememberAwards = () => { if (knownAwards) knownAwards = earnedAwards().map((a) => a.id); };
+let knownLevel = 0;
+const rememberAwards = () => {
+  if (!knownAwards) return;
+  knownAwards = earnedAwards().map((a) => a.id);
+  knownLevel = myRank().level;
+};
 
 // Вызывается после каждого действия человека: поздравляет с новыми достижениями.
 function noticeAwards() {
   if (!knownAwards) return;
   const fresh = earnedAwards().filter((a) => !knownAwards.includes(a.id));
+  const level = knownLevel;
   rememberAwards();
   newAwards.push(...fresh);
+  if (knownLevel > level) newAwards.push(myRank());
   showNewAward();
 }
 
@@ -2089,7 +2132,40 @@ awardBox.addEventListener('click', (e) => {
 function showNewAward() {
   if (awardBox.open || !newAwards.length) return;
   haptic('success');
-  openAward(newAwards.shift(), true);
+  const next = newAwards.shift();
+  if (next.level) openLevel(next);
+  else openAward(next, true);
+}
+
+function openLevel(r) {
+  const [image, color] = RANK_LOOK[r.id];
+  awardBox.innerHTML = `
+    <div class="award-body c-${color} is-done is-new">
+      <p class="award-new">Новый личный уровень!</p>
+      <div class="award-medal">${picture(image)}</div>
+      <p class="tier">Уровень ${r.level} из ${S.RANKS.length}</p>
+      <h2 id="award-title">${r.title}</h2>
+      <p>Открыта новая обложка профиля.</p>
+      <button class="btn btn-gold" data-set-cover>Поставить на обложку</button>
+      <button class="btn btn-soft" data-brag>Похвастаться</button>
+      <button class="btn btn-plain" data-ok autofocus>Отлично</button>
+    </div>`;
+  bindAwardBox(r.id, `⭐ Мой уровень: ${r.level} из ${S.RANKS.length}, «${r.title}»`);
+}
+
+// Кнопки окна: id — что поставить на обложку, text — чем похвастаться.
+function bindAwardBox(id, text) {
+  awardBox.querySelector('[data-ok]').onclick = () => awardBox.close();
+  const set = awardBox.querySelector('[data-set-cover]');
+  if (set) set.onclick = () => {
+    putMeta({ cover: { from: id } });
+    awardBox.close();
+    if (history.state?.view === 'profile') render();
+  };
+  const brag = awardBox.querySelector('[data-brag]');
+  if (brag) brag.onclick = () => shareText(`${text}\n\nТоргую по своим правилам в «Сезоне дисциплины». Присоединяйся!`);
+  awardBox.showModal();
+  syncBackButton();
 }
 
 function openAward(a, isNew = false) {
@@ -2107,17 +2183,7 @@ function openAward(a, isNew = false) {
       ${a.done ? '<button class="btn btn-soft" data-brag>Похвастаться</button>' : ''}
       <button class="btn ${isNew && !legend ? '' : 'btn-plain'}" data-ok autofocus>${isNew ? 'Отлично' : 'Закрыть'}</button>
     </div>`;
-  awardBox.querySelector('[data-ok]').onclick = () => awardBox.close();
-  const set = awardBox.querySelector('[data-set-cover]');
-  if (set) set.onclick = () => {
-    putMeta({ cover: { from: a.id } });
-    awardBox.close();
-    if (history.state?.view === 'profile') render();
-  };
-  const brag = awardBox.querySelector('[data-brag]');
-  if (brag) brag.onclick = () => shareText(`🏆 Моя награда: «${a.title}»\n${TIERS[a.tier].name}. ${a.text}\n\nТоргую по своим правилам в «Сезоне дисциплины». Присоединяйся!`);
-  awardBox.showModal();
-  syncBackButton();
+  bindAwardBox(a.id, `🏆 Моя награда: «${a.title}»\n${TIERS[a.tier].name}. ${a.text}`);
 }
 
 // Открывает в Telegram выбор чата с готовым текстом и ссылкой на бота.
@@ -2142,7 +2208,7 @@ app.addEventListener('error', (e) => {
 
 function profileButton() {
   const fresh = earnedAwards().some((a) => !seenAwards.includes(a.id));
-  return `<button class="profile-btn" data-profile aria-label="Профиль${fresh ? ', есть новое достижение' : ''}">${avatarHtml()}${fresh ? '<span class="dot"></span>' : ''}</button>`;
+  return `<button class="profile-btn" data-profile aria-label="Профиль${fresh ? ', есть новое достижение' : ''}">${avatarHtml()}<span class="level-badge" aria-hidden="true">${myRank().level}</span>${fresh ? '<span class="dot"></span>' : ''}</button>`;
 }
 
 // Telegram подключается уже после первого показа, тогда подставляем имя и фото.
@@ -2169,7 +2235,7 @@ const nearestAward = (all) => all.filter((a) => !a.done).sort((a, b) => b.value 
 function renderProfile() {
   const s = seasonNow();
   const { past, cover } = seasonStore.meta;
-  const top = Math.max(s?.level || 0, ...past.map((p) => S.levelOf(p.points)));
+  const rank = myRank();
   const best = Math.max(s?.best || 0, ...past.map((p) => p.best));
   const groups = awardGroups();
   const all = groups.flatMap(([, , list]) => list);
@@ -2178,19 +2244,20 @@ function renderProfile() {
   const older = past.filter((p) => p.n !== s?.n).reverse();
   // Обложки: звания по уровням и полученные легендарные награды.
   const cards = [
-    ...[...S.TITLES].reverse().map(([from, title]) => ({ from, title, open: from <= top, color: levelColor(from), image: picture(TITLE_ART[from]), note: `Уровень ${from}` })),
-    ...all.filter((a) => a.done && a.tier === 4).map((a) => ({ from: a.id, title: a.title, open: true, color: 'gold', image: medalOf(a), note: 'Легенда' })),
+    ...S.RANKS.map(({ id, title }, i) => ({ from: id, title, open: i < rank.level, color: RANK_LOOK[id][1], image: picture(RANK_LOOK[id][0]), note: `Уровень ${i + 1}` })),
+    ...all.filter((a) => a.done && a.tier === 4).map((a) => ({ from: a.id, title: a.title, open: true, color: 'gold', image: medalOf(a), note: 'Награда' })),
   ];
-  // Пока обложку не выбрали, на ней самое высокое звание.
-  const current = cards.find((c) => c.open && c.from === cover?.from) || cards.findLast((c) => c.open && c.from <= top);
+  // Пока обложку не выбрали, на ней звание текущего уровня.
+  const current = cards.find((c) => c.open && c.from === cover?.from) || cards.find((c) => c.from === rank.id);
 
   app.innerHTML = `
     ${backButton('Назад')}
-    <section class="cover card c-${current?.color || 'blue'}">
-      <div class="cover-face">${avatarHtml()}${current ? `<span class="cover-badge">${current.image}</span>` : ''}</div>
+    <section class="cover card c-${current.color}">
+      <div class="cover-face">${avatarHtml()}<span class="cover-badge">${current.image}</span></div>
       <h1 tabindex="-1" data-name>${esc(userName())}</h1>
-      <p class="level-title">${current ? current.title : 'Сезон ещё не начат'}</p>
-      ${s ? `<p class="hint">Сезон ${s.n}, уровень ${s.level}, ${pts(s.points)}</p>` : ''}
+      <p class="level-title">${current.title}</p>
+      <div class="cover-rank"><p>Личный уровень <b>${rank.level} из ${S.RANKS.length}</b></p>${rankBar(rank)}</div>
+      ${s ? `<p class="hint">Сезон ${s.n}: ступень ${s.step} из ${S.STEPS}, ${pts(s.points)}</p>` : ''}
       <dl class="stats">
         <div><dt>Серия</dt><dd>${s?.streak || 0}</dd></div>
         <div><dt>Рекорд</dt><dd>${best}</dd></div>
@@ -2212,7 +2279,8 @@ function renderProfile() {
 
     <section class="season-block">
       <h2>Обложки</h2>
-      <p class="hint block-hint">Звания открываются с уровнем, а легендарные награды добавляются сюда сами. Нажми на открытую, чтобы поставить её в профиль.</p>
+      <p class="hint block-hint">Открываются с личным уровнем, а легендарные награды добавляются сюда сами. Нажми на открытую, чтобы поставить её в профиль.</p>
+      <p class="hint block-hint">Опыт для уровня дают очки сезонов, уроки, паттерны, кейсы и награды. С новым сезоном он не сбрасывается.</p>
       <div class="ranks">
         ${cards.map((c) => `<button class="rank-card card c-${c.color}" data-cover="${c.from}" ${c.open ? `aria-pressed="${c === current}"` : 'disabled'}>
             ${c.image}
@@ -2235,9 +2303,9 @@ function renderProfile() {
       <h2>Прошлые сезоны</h2>
       <ul class="tasks card past">
         ${older.map((p) => {
-          const level = S.levelOf(p.points);
-          return `<li>${picture(TITLE_ART[S.TITLES.find(([from]) => level >= from)[0]])}
-            <span>Сезон ${p.n}: ${S.titleOf(level)}<span class="hint">С ${shortDay(p.date)}.${p.date.slice(0, 4)}, уровень ${level}${p.best ? `, рекорд ${days(p.best)}` : ''}</span></span>
+          const step = S.stepOf(p.points);
+          return `<li>${icon('season', stepColor(step))}
+            <span>Сезон ${p.n}<span class="hint">С ${shortDay(p.date)}.${p.date.slice(0, 4)}, ступень ${step} из ${S.STEPS}${p.best ? `, рекорд ${days(p.best)}` : ''}</span></span>
             <span class="task-points">${pts(p.points)}</span></li>`;
         }).join('')}
       </ul>
@@ -2250,8 +2318,7 @@ function renderProfile() {
   app.querySelectorAll('[data-cover]').forEach((btn) => {
     btn.onclick = () => {
       const { scrollY } = window;
-      const from = btn.dataset.cover;
-      putMeta({ cover: { from: Number(from) || from } });
+      putMeta({ cover: { from: btn.dataset.cover } });
       renderProfile();
       window.scrollTo(0, scrollY);
       app.querySelector(`[data-cover="${btn.dataset.cover}"]`).focus({ preventScroll: true });
@@ -2261,7 +2328,7 @@ function renderProfile() {
   if (begin) begin.onclick = () => go(null);
   const share = app.querySelector('[data-share]');
   if (share) share.onclick = () => {
-    const text = `🔥 Серия: ${days(s.streak)}\nУровень ${s.level}, звание «${s.title}»\nНаграды: ${got} из ${all.length}\n\nТоргую по своим правилам в «Сезоне дисциплины». Присоединяйся!`;
+    const text = `🔥 Серия: ${days(s.streak)}\nУровень ${rank.level} из ${S.RANKS.length}, «${rank.title}»\nСтупень сезона: ${s.step} из ${S.STEPS}\nНаграды: ${got} из ${all.length}\n\nТоргую по своим правилам в «Сезоне дисциплины». Присоединяйся!`;
     shareText(text);
   };
 
