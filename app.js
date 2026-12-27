@@ -2084,8 +2084,9 @@ async function askServer(op, data) {
   try {
     // Строка без заголовков: такой запрос не требует предварительной проверки браузером.
     const response = await fetch(API_URL, { method: 'POST', keepalive: true, signal: stop.signal, body: JSON.stringify({ ...data, op, auth: tg.initData }) });
+    const answer = await response.json().catch(() => null); // дочитываем и отказ, иначе соединение останется висеть
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const state = cleanServer(await response.json());
+    const state = cleanServer(answer);
     if (!state) throw new Error('неверный ответ');
     server.state = state;
     server.error = false;
