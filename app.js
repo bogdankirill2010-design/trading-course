@@ -1,4 +1,5 @@
 import * as S from './season.js';
+import { DEFS, TIERS, medal, picture } from './art.js';
 
 const CLOUD_TIMEOUT = 10000;
 const app = document.getElementById('app');
@@ -1644,7 +1645,7 @@ function nextToast() {
   toastTimer = setTimeout(nextToast, next.time);
 }
 
-// Очки заменяют друг друга, а новый уровень и достижения показываются по очереди.
+// Очки заменяют друг друга, новый уровень показывается после них.
 function showToast(text, kind, time) {
   if (kind === 'points') toasts = toasts.filter((t) => t.kind !== 'points');
   toasts.push({ text, kind, time });
@@ -1775,7 +1776,7 @@ function renderSeasonEnd(s) {
     if (!(await ask('Начать новый сезон? Очки пойдут с нуля, итог этого сезона сохранится. Отчёт будет уже по новым сделкам.'))) return;
     putMeta({
       past: [...seasonStore.meta.past.filter((p) => p.n !== s.n), { n: s.n, date: s.start, points: s.points, best: s.best }],
-      awards: S.joinAwards(seasonStore.meta.awards, S.seasonAwards(s.totals)),
+      awards: S.seasonAwards(s.totals, seasonStore.meta.awards),
       season: { n: s.n + 1, date: S.dayKey() },
     });
     render();
@@ -2014,30 +2015,42 @@ document.addEventListener('visibilitychange', () => {
 const BOT_URL = 'https://t.me/girotradingcourse_bot';
 const SEEN_KEY = 'trading-course:awards-seen'; // только на устройстве: какие достижения уже видели в профиле
 
+// Рисунок и фон медали, см. art.js.
 const AWARD_LOOK = {
-  start: ['flag', 'green'], wait: ['pause', 'blue'], honest: ['heart', 'red'], keep: ['limits', 'green'],
-  head: ['case', 'gold'], days20: ['calendar', 'violet'], lesson: ['course', 'blue'], course: ['cap', 'green'],
-  patterns: ['patterns', 'gold'], trainer: ['trainer', 'violet'],
+  bull5: ['bull1', 'green'], bull10: ['bull2', 'green'], bull15: ['bull3', 'green'],
+  bear5: ['bear1', 'red'], bear10: ['bear2', 'red'], bear15: ['bear3', 'red'], market: ['market', 'violet'],
+  streak3: ['flame3', 'ember'], streak7: ['flame7', 'ember'], streak14: ['flame14', 'ember'], streak30: ['flame30', 'ember'], phoenix: ['phoenix', 'violet'],
+  start: ['peak', 'green'], honest: ['heart', 'night'], wait: ['hourglass', 'blue'], armor: ['glove', 'night'], keep: ['shield', 'green'],
+  head: ['penguin', 'blue'], days20: ['anchor', 'blue'], sniper: ['target', 'night'], samurai: ['swords', 'night'], oracle: ['orb', 'violet'],
+  lesson: ['book', 'blue'], patterns: ['candles', 'night'], trainer: ['puzzle', 'night'], course: ['cap', 'amber'],
 };
-const TITLE_ICONS = { 1: 'sprout', 5: 'course', 10: 'eye', 15: 'compass', 20: 'crown', 25: 'gem' };
+const TITLE_ART = { 1: 'sprout', 5: 'book', 10: 'eye', 15: 'rook', 20: 'crown', 25: 'gem' };
+const medalOf = (a) => medal(...AWARD_LOOK[a.id], a.tier);
+document.body.insertAdjacentHTML('beforeend', DEFS);
 
-// Все достижения: { id, title, text, value, goal, done }.
+// Все достижения по группам: [название, подпись, [{ id, title, text, tier, value, goal, done }]].
 function awardGroups() {
   const totals = seasonNow()?.totals || {};
-  const old = seasonStore.meta.awards;
-  const award = (id, title, text, count, goal) => ({ id, title, text, goal, value: Math.min(count, goal), done: count >= goal });
+  const got = S.seasonAwards(totals, seasonStore.meta.awards);
+  const now = { ...totals, lords: S.lordsOf(got) };
+  const award = (a, count) => ({ ...a, value: Math.min(count, a.goal), done: count >= a.goal });
+  const season = (group) => S.AWARDS.filter((a) => a.group === group).map((a) => award(a, got.includes(a.id) ? a.goal : now[a.value] || 0));
   const passed = lessons.filter((l) => progress.items[l.id]).length;
+  const learn = (id, tier, title, text, count, goal) => award({ id, tier, title, text, goal }, count);
   return [
-    ['Дисциплина', S.AWARDS.map((a) => award(a.id, a.title, a.text, old.includes(a.id) ? a.goal : totals[a.value] || 0, a.goal))],
-    ['Обучение', [
-      award('lesson', 'Первый урок', 'Пройти любой урок', passed, 1),
-      award('course', 'Выпускник', 'Пройти весь курс', passed, lessons.length),
-      ...(patterns ? [award('patterns', 'Острый глаз', 'Выучить все паттерны', patterns.cards.filter((c) => markOf(c.id) === 'learned').length, patterns.cards.length)] : []),
-      ...(trainer ? [award('trainer', 'Точный расчёт', 'Верно решить все кейсы тренажёра', trainer.cases.filter((c) => isRight(c.id)).length, trainer.cases.length)] : []),
+    ['Быки и медведи', `Считаются закрытые сделки по плану, не больше ${S.AWARD_TRADES} лонгов и ${S.AWARD_TRADES} шортов в день. Прибыль не важна.`, season('hunt')],
+    ['Огонь', '', season('fire')],
+    ['Характер', '', season('will')],
+    ['Обучение', '', [
+      learn('lesson', 1, 'Первый урок', 'Пройти любой урок', passed, 1),
+      ...(patterns ? [learn('patterns', 2, 'Острый глаз', 'Выучить все паттерны', patterns.cards.filter((c) => markOf(c.id) === 'learned').length, patterns.cards.length)] : []),
+      ...(trainer ? [learn('trainer', 2, 'Точный расчёт', 'Верно решить все кейсы тренажёра', trainer.cases.filter((c) => isRight(c.id)).length, trainer.cases.length)] : []),
+      learn('course', 3, 'Выпускник', 'Пройти весь курс', passed, lessons.length),
     ]],
   ];
 }
-const earnedAwards = () => awardGroups().flatMap(([, list]) => list).filter((a) => a.done);
+const allAwards = () => awardGroups().flatMap(([, , list]) => list);
+const earnedAwards = () => allAwards().filter((a) => a.done);
 
 let seenAwards = [];
 try {
@@ -2055,7 +2068,63 @@ function noticeAwards() {
   if (!knownAwards) return;
   const fresh = earnedAwards().filter((a) => !knownAwards.includes(a.id));
   rememberAwards();
-  fresh.forEach((a) => showToast(`Достижение: ${a.title}`, 'award', 3000));
+  newAwards.push(...fresh);
+  showNewAward();
+}
+
+// Окно с медалью. Лежит вне #app, как и меню: перерисовка экрана его не закрывает.
+const awardBox = document.createElement('dialog');
+awardBox.className = 'award-box';
+awardBox.setAttribute('aria-labelledby', 'award-title');
+document.body.append(awardBox);
+const newAwards = []; // ждут показа, если получили сразу несколько
+awardBox.addEventListener('close', () => {
+  syncBackButton();
+  showNewAward();
+});
+awardBox.addEventListener('click', (e) => {
+  if (e.target === awardBox) awardBox.close();
+});
+
+function showNewAward() {
+  if (awardBox.open || !newAwards.length) return;
+  haptic('success');
+  openAward(newAwards.shift(), true);
+}
+
+function openAward(a, isNew = false) {
+  const legend = a.done && a.tier === 4;
+  awardBox.innerHTML = `
+    <div class="award-body c-${TIERS[a.tier].color} ${a.done ? 'is-done' : ''} ${isNew ? 'is-new' : ''}">
+      ${isNew ? '<p class="award-new">Новая награда!</p>' : ''}
+      <div class="award-medal">${medalOf(a)}</div>
+      <p class="tier">${TIERS[a.tier].name}</p>
+      <h2 id="award-title">${a.title}</h2>
+      <p>${a.text}</p>
+      ${a.done ? '' : `<div class="award-left"><p class="hint">${a.value} из ${a.goal}</p><span class="bar" aria-hidden="true"><span style="width:${(a.value / a.goal) * 100}%"></span></span></div>`}
+      ${a.tier === 4 && !a.done ? '<p class="hint">Эту награду можно будет поставить на обложку профиля.</p>' : ''}
+      ${legend ? '<button class="btn btn-gold" data-set-cover>Поставить на обложку</button>' : ''}
+      ${a.done ? '<button class="btn btn-soft" data-brag>Похвастаться</button>' : ''}
+      <button class="btn ${isNew && !legend ? '' : 'btn-plain'}" data-ok autofocus>${isNew ? 'Отлично' : 'Закрыть'}</button>
+    </div>`;
+  awardBox.querySelector('[data-ok]').onclick = () => awardBox.close();
+  const set = awardBox.querySelector('[data-set-cover]');
+  if (set) set.onclick = () => {
+    putMeta({ cover: { from: a.id } });
+    awardBox.close();
+    if (history.state?.view === 'profile') render();
+  };
+  const brag = awardBox.querySelector('[data-brag]');
+  if (brag) brag.onclick = () => shareText(`🏆 Моя награда: «${a.title}»\n${TIERS[a.tier].name}. ${a.text}\n\nТоргую по своим правилам в «Сезоне дисциплины». Присоединяйся!`);
+  awardBox.showModal();
+  syncBackButton();
+}
+
+// Открывает в Telegram выбор чата с готовым текстом и ссылкой на бота.
+function shareText(text) {
+  const url = `https://t.me/share/url?url=${encodeURIComponent(BOT_URL)}&text=${encodeURIComponent(text)}`;
+  if (tg) tg.openTelegramLink(url);
+  else window.open(url, '_blank', 'noopener');
 }
 
 const tgUser = () => tg?.initDataUnsafe?.user;
@@ -2084,37 +2153,43 @@ function showUser() {
 }
 
 function awardHtml(a) {
-  const [name, color] = AWARD_LOOK[a.id] || ['season', 'flame'];
   const fresh = a.done && !seenAwards.includes(a.id);
-  return `<li class="award card c-${color} ${a.done ? 'is-done' : ''}">
-    ${a.id.startsWith('streak') ? flameSvg(a.goal, a.done) : icon(name, color)}
-    <span class="lesson-title">${a.title}</span>
-    <span class="hint">${a.text}</span>
+  return `<li><button class="award c-${TIERS[a.tier].color} ${a.done ? 'is-done' : ''}" data-award="${a.id}">
+    ${medalOf(a)}
+    <span class="award-name">${a.title}</span>
+    <span class="sr-only">${TIERS[a.tier].name} награда,</span>
     ${a.done ? `<span class="award-state">${fresh ? 'Новое!' : '✓ Получено'}</span>`
       : `<span class="award-state">${a.value} из ${a.goal}</span><span class="bar" aria-hidden="true"><span style="width:${(a.value / a.goal) * 100}%"></span></span>`}
-  </li>`;
+  </button></li>`;
 }
+
+// Незакрытая награда, до которой осталась меньшая доля пути.
+const nearestAward = (all) => all.filter((a) => !a.done).sort((a, b) => b.value / b.goal - a.value / a.goal || a.tier - b.tier || a.goal - b.goal)[0];
 
 function renderProfile() {
   const s = seasonNow();
   const { past, cover } = seasonStore.meta;
   const top = Math.max(s?.level || 0, ...past.map((p) => S.levelOf(p.points)));
   const best = Math.max(s?.best || 0, ...past.map((p) => p.best));
-  const titles = [...S.TITLES].reverse();
-  // Пока карточку не выбрали, на обложке самое высокое звание.
-  const current = titles.find(([from]) => from === cover?.from && from <= top) || titles.findLast(([from]) => from <= top);
-  const color = current ? levelColor(current[0]) : 'blue';
   const groups = awardGroups();
-  const all = groups.flatMap(([, list]) => list);
+  const all = groups.flatMap(([, , list]) => list);
   const got = all.filter((a) => a.done).length;
+  const near = nearestAward(all);
   const older = past.filter((p) => p.n !== s?.n).reverse();
+  // Обложки: звания по уровням и полученные легендарные награды.
+  const cards = [
+    ...[...S.TITLES].reverse().map(([from, title]) => ({ from, title, open: from <= top, color: levelColor(from), image: picture(TITLE_ART[from]), note: `Уровень ${from}` })),
+    ...all.filter((a) => a.done && a.tier === 4).map((a) => ({ from: a.id, title: a.title, open: true, color: 'gold', image: medalOf(a), note: 'Легенда' })),
+  ];
+  // Пока обложку не выбрали, на ней самое высокое звание.
+  const current = cards.find((c) => c.open && c.from === cover?.from) || cards.findLast((c) => c.open && c.from <= top);
 
   app.innerHTML = `
     ${backButton('Назад')}
-    <section class="cover card c-${color}">
-      ${avatarHtml()}
+    <section class="cover card c-${current?.color || 'blue'}">
+      <div class="cover-face">${avatarHtml()}${current ? `<span class="cover-badge">${current.image}</span>` : ''}</div>
       <h1 tabindex="-1" data-name>${esc(userName())}</h1>
-      <p class="level-title">${current ? current[1] : 'Сезон ещё не начат'}</p>
+      <p class="level-title">${current ? current.title : 'Сезон ещё не начат'}</p>
       ${s ? `<p class="hint">Сезон ${s.n}, уровень ${s.level}, ${pts(s.points)}</p>` : ''}
       <dl class="stats">
         <div><dt>Серия</dt><dd>${s?.streak || 0}</dd></div>
@@ -2125,24 +2200,34 @@ function renderProfile() {
     ${s ? '<button class="btn" data-share>Поделиться успехами</button><p class="hint share-hint">В сообщении будут серия, уровень и число наград. Сделок и сумм там нет.</p>'
       : '<button class="btn" data-start>Начать сезон</button>'}
 
+    ${near ? `<button class="near card c-${TIERS[near.tier].color}" data-award="${near.id}">
+      ${medalOf(near)}
+      <span>
+        <span class="near-label">Ближайшая награда</span>
+        <span class="lesson-title">${near.title}</span>
+        <span class="hint">${near.text}</span>
+        <span class="near-bar"><span class="bar" aria-hidden="true"><span style="width:${(near.value / near.goal) * 100}%"></span></span>${near.value} из ${near.goal}</span>
+      </span>
+    </button>` : ''}
+
     <section class="season-block">
-      <h2>Карточки званий</h2>
-      <p class="hint block-hint">Открываются с уровнем в сезоне. Нажми на открытую, чтобы поставить её на обложку.</p>
+      <h2>Обложки</h2>
+      <p class="hint block-hint">Звания открываются с уровнем, а легендарные награды добавляются сюда сами. Нажми на открытую, чтобы поставить её в профиль.</p>
       <div class="ranks">
-        ${titles.map(([from, title]) => {
-          const open = from <= top;
-          return `<button class="rank-card card c-${levelColor(from)}" data-cover="${from}" ${open ? `aria-pressed="${from === current[0]}"` : 'disabled'}>
-            ${icon(open ? TITLE_ICONS[from] : 'lock', levelColor(from))}
-            <span class="rank-name">${title}</span>
-            <span class="hint">Уровень ${from}</span>
-          </button>`;
-        }).join('')}
+        ${cards.map((c) => `<button class="rank-card card c-${c.color}" data-cover="${c.from}" ${c.open ? `aria-pressed="${c === current}"` : 'disabled'}>
+            ${c.image}
+            <span class="rank-name">${c.title}</span>
+            <span class="hint">${c.open ? '' : '🔒 '}${c.note}</span>
+          </button>`).join('')}
       </div>
     </section>
 
-    ${groups.map(([name, list]) => `
+    <h2 class="awards-title">Награды</h2>
+    <p class="tiers">${Object.values(TIERS).map((t) => `<span class="c-${t.color}">${t.name}</span>`).join('')}</p>
+    ${groups.map(([name, note, list]) => `
       <section class="season-block">
         <h2>${name} <span class="today-points">${list.filter((a) => a.done).length} из ${list.length}</span></h2>
+        ${note ? `<p class="hint block-hint">${note}</p>` : ''}
         <ul class="awards">${list.map(awardHtml).join('')}</ul>
       </section>`).join('')}
 
@@ -2151,18 +2236,22 @@ function renderProfile() {
       <ul class="tasks card past">
         ${older.map((p) => {
           const level = S.levelOf(p.points);
-          return `<li>${icon(TITLE_ICONS[S.TITLES.find(([from]) => level >= from)[0]], levelColor(level))}
+          return `<li>${picture(TITLE_ART[S.TITLES.find(([from]) => level >= from)[0]])}
             <span>Сезон ${p.n}: ${S.titleOf(level)}<span class="hint">С ${shortDay(p.date)}.${p.date.slice(0, 4)}, уровень ${level}${p.best ? `, рекорд ${days(p.best)}` : ''}</span></span>
             <span class="task-points">${pts(p.points)}</span></li>`;
         }).join('')}
       </ul>
     </section>` : ''}`;
 
+  app.querySelectorAll('[data-award]').forEach((btn) => {
+    btn.onclick = () => openAward(all.find((a) => a.id === btn.dataset.award));
+  });
   bindBack();
   app.querySelectorAll('[data-cover]').forEach((btn) => {
     btn.onclick = () => {
       const { scrollY } = window;
-      putMeta({ cover: { from: Number(btn.dataset.cover) } });
+      const from = btn.dataset.cover;
+      putMeta({ cover: { from: Number(from) || from } });
       renderProfile();
       window.scrollTo(0, scrollY);
       app.querySelector(`[data-cover="${btn.dataset.cover}"]`).focus({ preventScroll: true });
@@ -2173,9 +2262,7 @@ function renderProfile() {
   const share = app.querySelector('[data-share]');
   if (share) share.onclick = () => {
     const text = `🔥 Серия: ${days(s.streak)}\nУровень ${s.level}, звание «${s.title}»\nНаграды: ${got} из ${all.length}\n\nТоргую по своим правилам в «Сезоне дисциплины». Присоединяйся!`;
-    const url = `https://t.me/share/url?url=${encodeURIComponent(BOT_URL)}&text=${encodeURIComponent(text)}`;
-    if (tg) tg.openTelegramLink(url);
-    else window.open(url, '_blank', 'noopener');
+    shareText(text);
   };
 
   seenAwards = [...new Set([...seenAwards, ...all.filter((a) => a.done).map((a) => a.id)])];
@@ -2208,11 +2295,14 @@ function go(state, { push = false } = {}) {
   render();
 }
 
+// Открытое поверх экрана окно: награда или меню.
+const openDialog = () => [awardBox, menu].find((d) => d.open);
+
 const canGoBack = () => Boolean(history.state?.view || history.state?.fromLesson);
 
 function goBack() {
-  if (menu.open) {
-    menu.close();
+  if (openDialog()) {
+    openDialog().close();
     return;
   }
   if (!canGoBack()) return;
@@ -2267,7 +2357,7 @@ const supports = (version) => Boolean(tg?.isVersionAtLeast(version));
 
 function syncBackButton() {
   if (!supports('6.1')) return;
-  if (canGoBack() || menu.open) tg.BackButton.show();
+  if (canGoBack() || openDialog()) tg.BackButton.show();
   else tg.BackButton.hide();
 }
 
@@ -2345,14 +2435,13 @@ async function start() {
     ({ course, lessons } = await loadJson('./lessons.json'));
     [patterns, glossary, trainer, dailyCases] = await extra;
     dailyCases = dailyCases?.cases || null;
-    document.title = course.title;
     knownAwards = [];
     rememberAwards();
     window.addEventListener('popstate', render);
     render();
   } catch (error) {
     console.error(error);
-    app.innerHTML = '<p class="status">Не удалось загрузить уроки. Проверь интернет и открой курс ещё раз.</p>';
+    app.innerHTML = '<p class="status">Не удалось загрузить приложение. Проверь интернет и открой его ещё раз.</p>';
   }
 }
 

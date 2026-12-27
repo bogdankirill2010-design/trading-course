@@ -5,7 +5,7 @@
    meta = { resetAt, season: { n, date, at }, rules: { limit, risk, at }, past: [{ n, date, points, best }],
             awards: [id], cover: { from, at } }
      awards — достижения завершённых сезонов, у текущего они считаются из записей;
-     cover — карточка звания, выбранная для профиля (from — её уровень)
+     cover — обложка профиля (from — уровень звания или id легендарной награды)
    days = { '2026-12-26': { id: запись } }, у каждой записи есть at, при объединении берём последнюю:
    - skip: { k: 'skip', on }            день без сделок
    - case: { k: 'case', c, a, ok }      кейс дня
@@ -40,24 +40,48 @@ export const TITLES = [[25, 'Железная дисциплина'], [20, 'Ма
 export const titleOf = (level) => TITLES.find(([from]) => level >= from)[1];
 export const levelOf = (points) => Math.min(1 + Math.floor(points / LEVEL_POINTS), LEVELS);
 
-/* Достижения сезона: value — поле из summary().totals. За число сделок и прибыль наград нет.
+/* Достижения сезона: value — поле из summary().totals, tier — редкость от 1 до 4.
+   Сделки засчитываются только по плану и не больше AWARD_TRADES в день на каждое направление:
+   награда не должна подталкивать к лишним входам. За прибыль наград нет.
    id потом не меняй: по нему хранятся достижения прошлых сезонов. */
+export const AWARD_TRADES = 2;
 export const AWARDS = [
-  { id: 'start', title: 'Первый шаг', text: 'Отметить первый день', value: 'active', goal: 1 },
-  { id: 'streak3', title: 'Разогрев', text: '3 дня подряд', value: 'best', goal: 3 },
-  { id: 'streak7', title: 'Неделя огня', text: '7 дней подряд', value: 'best', goal: 7 },
-  { id: 'streak14', title: 'Не остановить', text: '14 дней подряд', value: 'best', goal: 14 },
-  { id: 'streak30', title: 'Вечный огонь', text: 'Весь сезон без пропусков', value: 'best', goal: 30 },
-  { id: 'wait', title: 'Умею ждать', text: '5 дней без сделок за сезон', value: 'waits', goal: 5 },
-  { id: 'honest', title: 'Честный ответ', text: 'Признать сделку не по плану', value: 'honest', goal: 1 },
-  { id: 'keep', title: 'Держу слово', text: '10 дней по своим правилам за сезон', value: 'kept', goal: 10 },
-  { id: 'head', title: 'Холодная голова', text: '10 верных кейсов дня за сезон', value: 'cases', goal: 10 },
-  { id: 'days20', title: 'Выдержка', text: '20 дней с отметкой за сезон', value: 'active', goal: 20 },
+  { id: 'bull5', group: 'hunt', tier: 2, title: 'Погонщик быков', text: '5 лонгов по плану за сезон', value: 'longs', goal: 5 },
+  { id: 'bull10', group: 'hunt', tier: 3, title: 'Вожак стада', text: '10 лонгов по плану за сезон', value: 'longs', goal: 10 },
+  { id: 'bull15', group: 'hunt', tier: 4, title: 'Властелин быков', text: '15 лонгов по плану за сезон', value: 'longs', goal: 15 },
+  { id: 'bear5', group: 'hunt', tier: 2, title: 'Медвежий след', text: '5 шортов по плану за сезон', value: 'shorts', goal: 5 },
+  { id: 'bear10', group: 'hunt', tier: 3, title: 'Медвежья хватка', text: '10 шортов по плану за сезон', value: 'shorts', goal: 10 },
+  { id: 'bear15', group: 'hunt', tier: 4, title: 'Властелин медведей', text: '15 шортов по плану за сезон', value: 'shorts', goal: 15 },
+  { id: 'market', group: 'hunt', tier: 4, title: 'Хозяин рынка', text: 'Стать властелином и быков, и медведей', value: 'lords', goal: 2 },
+  { id: 'streak3', group: 'fire', tier: 1, title: 'Разогрев', text: '3 дня подряд', value: 'best', goal: 3 },
+  { id: 'streak7', group: 'fire', tier: 2, title: 'Неделя огня', text: '7 дней подряд', value: 'best', goal: 7 },
+  { id: 'streak14', group: 'fire', tier: 3, title: 'Не остановить', text: '14 дней подряд', value: 'best', goal: 14 },
+  { id: 'streak30', group: 'fire', tier: 4, title: 'Вечный огонь', text: '30 дней подряд, весь сезон без пропусков', value: 'best', goal: 30 },
+  { id: 'phoenix', group: 'fire', tier: 3, title: 'Феникс', text: 'Потерять серию и снова набрать 7 дней подряд', value: 'comeback', goal: 7 },
+  { id: 'start', group: 'will', tier: 1, title: 'Первый шаг', text: 'Отметить первый день сезона', value: 'active', goal: 1 },
+  { id: 'honest', group: 'will', tier: 1, title: 'Честный ответ', text: 'Признать, что сделка была не по плану', value: 'honest', goal: 1 },
+  { id: 'wait', group: 'will', tier: 2, title: 'Умею ждать', text: '5 дней без сделок за сезон', value: 'waits', goal: 5 },
+  { id: 'armor', group: 'will', tier: 2, title: 'Держу удар', text: '5 раз закрыть минус строго по плану за сезон', value: 'hits', goal: 5 },
+  { id: 'keep', group: 'will', tier: 2, title: 'Держу слово', text: '10 дней по своим правилам за сезон', value: 'kept', goal: 10 },
+  { id: 'head', group: 'will', tier: 2, title: 'Холодная голова', text: '10 верных кейсов дня за сезон', value: 'cases', goal: 10 },
+  { id: 'days20', group: 'will', tier: 3, title: 'Выдержка', text: '20 дней с отметкой за сезон', value: 'active', goal: 20 },
+  { id: 'sniper', group: 'will', tier: 3, title: 'Снайпер', text: '10 сделок по плану без единого срыва между ними', value: 'row', goal: 10 },
+  { id: 'samurai', group: 'will', tier: 4, title: 'Самурай', text: '25 дней по своим правилам за сезон', value: 'kept', goal: 25 },
+  { id: 'oracle', group: 'will', tier: 4, title: 'Оракул', text: '25 верных кейсов дня за сезон', value: 'cases', goal: 25 },
 ];
+const LORDS = ['bull15', 'bear15'];
+const isLegend = (id) => AWARDS.some((a) => a.id === id && a.tier === 4);
 // Порядок всегда как в списке, иначе одинаковые данные двух устройств выглядели бы разными.
 const awardList = (ids) => AWARDS.map((a) => a.id).filter((id) => ids.includes(id));
-export const seasonAwards = (totals) => AWARDS.filter((a) => totals[a.value] >= a.goal).map((a) => a.id);
 export const joinAwards = (a, b) => awardList([...a, ...b]);
+export const lordsOf = (ids) => LORDS.filter((id) => ids.includes(id)).length;
+// Достижения с учётом прошлых сезонов (old): властелином быков и медведей можно стать в разных сезонах.
+export function seasonAwards(totals, old = []) {
+  const ids = joinAwards(old, AWARDS.filter((a) => totals[a.value] >= a.goal).map((a) => a.id));
+  return lordsOf(ids) === LORDS.length ? joinAwards(ids, ['market']) : ids;
+}
+
+const coverExists = (from) => TITLES.some(([level]) => level === from) || isLegend(from);
 
 /* ---------- Даты: ключ дня по местному времени ---------- */
 
@@ -132,7 +156,7 @@ export function cleanMeta(raw) {
       .slice(-24);
   }
   if (Array.isArray(awards)) meta.awards = awardList(awards);
-  if (cover && TITLES.some(([from]) => from === cover.from) && finite(cover.at, 1, Infinity)) meta.cover = { from: cover.from, at: cover.at };
+  if (cover && coverExists(cover.from) && finite(cover.at, 1, Infinity)) meta.cover = { from: cover.from, at: cover.at };
   return meta;
 }
 
@@ -223,6 +247,8 @@ export function summary({ meta, days }, today) {
   // Пропущенный день прощает заморозка. Сегодняшний ещё не закончился, поэтому серию не обрывает.
   let streak = 0;
   let best = 0;
+  let fell = false; // серия уже обрывалась
+  let comeback = 0;
   let freezes = FREEZES;
   const marks = {}; // день → done, frozen, missed или today
   list.forEach((d, i) => {
@@ -233,10 +259,12 @@ export function summary({ meta, days }, today) {
       freezes -= 1;
       marks[d.date] = 'frozen';
     } else if (i < index) {
+      fell = fell || streak > 0;
       streak = 0;
       marks[d.date] = 'missed';
     } else marks[d.date] = 'today';
     best = Math.max(best, streak);
+    if (fell) comeback = Math.max(comeback, streak);
   });
 
   const points = list.reduce((sum, d) => sum + d.points, 0)
@@ -251,6 +279,18 @@ export function summary({ meta, days }, today) {
   const end = addDays(season.date, SEASON_DAYS - 1);
   const closed = trades.filter((t) => t.res && t.day >= season.date && t.day <= end);
   const count = (test) => list.filter(test).length;
+  const planned = closed.filter(byPlan);
+  const counted = (side) => {
+    const perDay = {};
+    for (const t of planned) if (t.side === side) perDay[t.day] = Math.min((perDay[t.day] || 0) + 1, AWARD_TRADES);
+    return Object.values(perDay).reduce((sum, n) => sum + n, 0);
+  };
+  let run = 0;
+  let row = 0; // самая длинная цепочка сделок по плану
+  for (const t of [...closed].sort((a, b) => a.cd.localeCompare(b.cd) || a.at - b.at)) {
+    run = byPlan(t) ? run + 1 : 0;
+    row = Math.max(row, run);
+  }
   return {
     n: season.n, day: last + 1, finished: index >= SEASON_DAYS, start: season.date, end,
     today: dayState(days, trades, today),
@@ -265,6 +305,11 @@ export function summary({ meta, days }, today) {
       kept: count((d) => d.done.limits),
       cases: count((d) => d.caseRight),
       honest: closed.filter((t) => !t.ok).length,
+      hits: planned.filter((t) => t.res === 'minus').length,
+      longs: counted('long'),
+      shorts: counted('short'),
+      comeback,
+      row,
     },
   };
 }
