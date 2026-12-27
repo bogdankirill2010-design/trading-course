@@ -1,9 +1,11 @@
 /* Сезон дисциплины: данные, объединение и подсчёт очков. Без экранов.
+   Этот же файл использует сервер (bot/worker.js), чтобы считать очки для топа по тем же правилам.
    Очки нигде не хранятся, они каждый раз считаются из записей. Поэтому объединение данных
    с двух устройств не может их задвоить.
 
-   meta = { resetAt, season: { n, date, at }, rules: { limit, risk, at }, past: [{ n, date, points, best }],
+   meta = { resetAt, season: { n, date, at, carry }, rules: { limit, risk, at }, past: [{ n, date, points, best }],
             awards: [id], cover: { from, at } }
+     carry — серия, перешедшая из прошлого сезона; n = 0 — предсезон до общего старта;
      awards — достижения завершённых сезонов, у текущего они считаются из записей;
      cover — обложка профиля (from — id звания или легендарной награды)
    days = { '2026-12-26': { id: запись } }, у каждой записи есть at, при объединении берём последнюю:
@@ -76,7 +78,7 @@ export const AWARDS = [
   { id: 'streak3', group: 'fire', tier: 1, title: 'Разогрев', text: '3 дня подряд', value: 'best', goal: 3 },
   { id: 'streak7', group: 'fire', tier: 2, title: 'Неделя огня', text: '7 дней подряд', value: 'best', goal: 7 },
   { id: 'streak14', group: 'fire', tier: 3, title: 'Не остановить', text: '14 дней подряд', value: 'best', goal: 14 },
-  { id: 'streak30', group: 'fire', tier: 4, title: 'Вечный огонь', text: '30 дней подряд, весь сезон без пропусков', value: 'best', goal: 30 },
+  { id: 'streak30', group: 'fire', tier: 4, title: 'Вечный огонь', text: '30 дней подряд без пропусков', value: 'best', goal: 30 },
   { id: 'phoenix', group: 'fire', tier: 3, title: 'Феникс', text: 'Потерять серию и снова набрать 7 дней подряд', value: 'comeback', goal: 7 },
   { id: 'start', group: 'will', tier: 1, title: 'Первый шаг', text: 'Отметить первый день сезона', value: 'active', goal: 1 },
   { id: 'honest', group: 'will', tier: 1, title: 'Честный ответ', text: 'Признать, что сделка была не по плану', value: 'honest', goal: 1 },
@@ -117,7 +119,26 @@ const utc = (key) => {
   return Date.UTC(y, m - 1, d);
 };
 export const daysBetween = (a, b) => Math.round((utc(b) - utc(a)) / 864e5);
-const isDay = (key) => /^\d{4}-\d{2}-\d{2}$/.test(key);
+export const isDay = (key) => /^\d{4}-\d{2}-\d{2}$/.test(key);
+
+/* ---------- Общий календарь: сезоны идут подряд, у всех одинаковые ---------- */
+
+export const LAUNCH = '2027-01-01'; // первый день первого сезона, потом не меняй
+export function seasonAt(day) {
+  const passed = daysBetween(LAUNCH, day);
+  if (passed < 0) return { n: 0, date: null, day: 0 };
+  const n = Math.floor(passed / SEASON_DAYS) + 1;
+  return { n, date: seasonStart(n), day: (passed % SEASON_DAYS) + 1 };
+}
+export const seasonStart = (n) => addDays(LAUNCH, (n - 1) * SEASON_DAYS);
+export const seasonName = (n) => (n ? `Сезон ${n}` : 'Предсезон');
+// Номер последнего дня сезона, который уже наступил (с нуля). Предсезон заканчивается перед общим стартом.
+export function lastIndex(season, today) {
+  const max = season.n ? SEASON_DAYS - 1 : Math.min(SEASON_DAYS, daysBetween(season.date, LAUNCH)) - 1;
+  return Math.max(Math.min(daysBetween(season.date, today), max), 0);
+}
+// Кейс дня. Предсезон берёт кейсы с конца, чтобы они не повторились сразу после старта.
+export const caseIndex = (n, day, count) => (n ? ((n - 1) * SEASON_DAYS + day - 1) % count : count - 1 - ((day - 1) % count));
 
 /* ---------- Проверка данных: из хранилища может прийти что угодно ---------- */
 
@@ -167,12 +188,15 @@ export function cleanDay(raw) {
 export function cleanMeta(raw) {
   const meta = { resetAt: finite(raw?.resetAt, 0, Infinity) ? raw.resetAt : 0, season: null, rules: null, past: [], awards: [], cover: null };
   const { season: s, rules: r, past, awards, cover } = raw || {};
-  if (s && isDay(s.date) && finite(s.n, 1, 1e4) && finite(s.at, 1, Infinity)) meta.season = { n: s.n, date: s.date, at: s.at };
+  if (s && isDay(s.date) && finite(s.n, 0, 1e4) && finite(s.at, 1, Infinity)) {
+    // До общего старта сезоны были личными и начинались с номера 1.
+    meta.season = { n: s.date < LAUNCH ? 0 : s.n, date: s.date, at: s.at, carry: finite(s.carry, 0, 1e4) ? s.carry : 0 };
+  }
   if (r && finite(r.limit, 1, 10) && finite(r.risk, 0.1, 100) && finite(r.at, 1, Infinity)) meta.rules = { limit: r.limit, risk: r.risk, at: r.at };
   if (Array.isArray(past)) {
     meta.past = past
-      .filter((p) => p && isDay(p.date) && finite(p.n, 1, 1e4) && finite(p.points, 0, 1e5))
-      .map((p) => ({ n: p.n, date: p.date, points: p.points, best: finite(p.best, 0, SEASON_DAYS) ? p.best : 0 }))
+      .filter((p) => p && isDay(p.date) && finite(p.n, 0, 1e4) && finite(p.points, 0, 1e5))
+      .map((p) => ({ n: p.n, date: p.date, points: p.points, best: finite(p.best, 0, 1e4) ? p.best : 0 }))
       .slice(-36);
   }
   if (Array.isArray(awards)) meta.awards = awardList(awards);
@@ -186,8 +210,8 @@ export function mergeMeta(a, b) {
   const resetAt = Math.max(a.resetAt, b.resetAt);
   const alive = (x) => x && x.at > resetAt;
   // Более поздний сезон важнее. Если начали один и тот же на двух устройствах, верен первый старт.
-  const season = [a.season, b.season].filter(alive)
-    .sort((x, y) => y.n - x.n || x.at - y.at)[0] || null;
+  const seasons = [a.season, b.season].filter(alive).sort((x, y) => y.n - x.n || x.at - y.at);
+  const season = seasons[0] ? { ...seasons[0], carry: Math.max(...seasons.filter((x) => x.n === seasons[0].n).map((x) => x.carry)) } : null;
   const rules = [a.rules, b.rules].filter(alive).sort((x, y) => y.at - x.at)[0] || null;
   const cover = [a.cover, b.cover].filter(alive).sort((x, y) => y.at - x.at)[0] || null;
   const awards = joinAwards(...[a, b].map((side) => (side.resetAt < resetAt ? [] : side.awards)));
@@ -245,16 +269,11 @@ function dayState(days, trades, date) {
   };
 }
 
-export function summary({ meta, days }, today) {
-  const { season } = meta;
-  const trades = tradesOf(days);
-  const index = Math.max(daysBetween(season.date, today), 0);
-  const last = Math.min(index, SEASON_DAYS - 1);
-  const list = Array.from({ length: last + 1 }, (_, i) => dayState(days, trades, addDays(season.date, i)));
-
+/* Очки за дни сезона: list — дни подряд с первого, у каждого { active, broken, caseRight, points }. */
+export function scoreOf(list) {
   // Две последние даты сезона входят в четвёртую неделю.
   const weekOf = (i) => Math.min(Math.floor(i / 7), 3);
-  const weeks = Array.from({ length: weekOf(last) + 1 }, (_, w) => {
+  const weeks = Array.from({ length: weekOf(list.length - 1) + 1 }, (_, w) => {
     const week = list.filter((_, i) => weekOf(i) === w);
     const count = {
       active: week.filter((d) => d.active).length,
@@ -263,32 +282,46 @@ export function summary({ meta, days }, today) {
     };
     return WEEK_TASKS.map((task) => ({ ...task, value: Math.min(count[task.id], task.goal), done: count[task.id] >= task.goal }));
   });
+  const points = list.reduce((sum, d) => sum + d.points, 0) + weeks.flat().filter((t) => t.done).length * WEEK_POINTS;
+  return { weeks, points };
+}
 
-  // Пропущенный день прощает заморозка. Сегодняшний ещё не закончился, поэтому серию не обрывает.
-  let streak = 0;
-  let best = 0;
+/* Серия. Пропущенный день прощает заморозка. День с номером open (сегодня) ещё не закончился,
+   поэтому серию не обрывает. Дни до joined человек ещё не участвовал. */
+export function streakOf(list, open = list.length, { carry = 0, joined = '' } = {}) {
+  let streak = carry;
+  let best = carry;
   let fell = false; // серия уже обрывалась
   let comeback = 0;
   let freezes = FREEZES;
-  const marks = {}; // день → done, frozen, missed или today
+  const marks = {}; // день → done, frozen, missed, none или today
   list.forEach((d, i) => {
     if (d.active) {
       streak += 1;
       marks[d.date] = 'done';
-    } else if (i < index && streak && freezes) {
+    } else if (i < open && streak && freezes) {
       freezes -= 1;
       marks[d.date] = 'frozen';
-    } else if (i < index) {
+    } else if (i < open) {
       fell = fell || streak > 0;
       streak = 0;
-      marks[d.date] = 'missed';
+      marks[d.date] = d.date < joined ? 'none' : 'missed';
     } else marks[d.date] = 'today';
     best = Math.max(best, streak);
     if (fell) comeback = Math.max(comeback, streak);
   });
+  return { streak, best, comeback, freezes, marks };
+}
 
-  const points = list.reduce((sum, d) => sum + d.points, 0)
-    + weeks.flat().filter((t) => t.done).length * WEEK_POINTS;
+export function summary({ meta, days }, today) {
+  const { season } = meta;
+  const trades = tradesOf(days);
+  const index = Math.max(daysBetween(season.date, today), 0);
+  const last = lastIndex(season, today);
+  const list = Array.from({ length: last + 1 }, (_, i) => dayState(days, trades, addDays(season.date, i)));
+
+  const { weeks, points } = scoreOf(list);
+  const { streak, best, comeback, freezes, marks } = streakOf(list, index, { carry: season.carry, joined: dayKey(new Date(season.at)) });
   const step = stepOf(points);
   // Последние семь дней до сегодня, а у завершённого сезона до его конца.
   const lastDay = list.at(-1).date;
@@ -296,7 +329,7 @@ export function summary({ meta, days }, today) {
     const date = addDays(lastDay, i - 6);
     return { date, state: marks[date] || 'none', today: date === today, weekday: new Date(utc(date)).getUTCDay() };
   });
-  const end = addDays(season.date, SEASON_DAYS - 1);
+  const end = addDays(season.date, lastIndex(season, '9999-12-31'));
   const closed = trades.filter((t) => t.res && t.day >= season.date && t.day <= end);
   const count = (test) => list.filter(test).length;
   const planned = closed.filter(byPlan);
@@ -312,7 +345,7 @@ export function summary({ meta, days }, today) {
     row = Math.max(row, run);
   }
   return {
-    n: season.n, day: last + 1, finished: index >= SEASON_DAYS, start: season.date, end,
+    n: season.n, day: last + 1, finished: index > last || seasonAt(today).n > season.n, start: season.date, end,
     today: dayState(days, trades, today),
     week: weeks.at(-1), weekNumber: weeks.length,
     points, step, streak, best, freezes, recent,

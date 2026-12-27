@@ -1,5 +1,6 @@
 import * as S from './season.js';
 import { DEFS, TIERS, medal, picture } from './art.js';
+import { REWARD_DEFS, backdrop, badge, frame, themeOf } from './rewards.js';
 
 const CLOUD_TIMEOUT = 10000;
 const app = document.getElementById('app');
@@ -401,6 +402,7 @@ const ICONS = {
   plan: '<path d="M14 5l5 5L9 20H4v-5zM12 7l5 5"/>',
   review: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
   limits: '<path d="M12 3l7.5 3v5.5c0 4.5-3 7.5-7.5 9.5-4.5-2-7.5-5-7.5-9.5V6z"/>',
+  top: '<path d="M7 4h10v6a5 5 0 0 1-10 0zM7 5.5H3.5c0 4 1.5 5.5 4 5.5M17 5.5h3.5c0 4-1.5 5.5-4 5.5M12 15v4M8 20h8"/>',
   user: '<circle cx="12" cy="8.5" r="4"/><path d="M4.5 20.5c1-4 4-6 7.5-6s6.5 2 7.5 6"/>',
   flag: '<path d="M6 21V4h12l-3 4 3 4H6"/>',
   pause: '<circle cx="12" cy="12" r="8.5"/><path d="M10 9v6M14 9v6"/>',
@@ -440,6 +442,7 @@ function sectionList() {
   const season = seasonNow();
   return [
     ['season', 'Сезон дисциплины', season ? `Ступень ${season.step} из ${S.STEPS}, серия: ${days(season.streak)}` : '30 дней, ступени и задания', 'flame'],
+    ['top', 'Топ сезона', server.state?.me ? `Твоё место: ${server.state.me.place}` : 'Рамки и кубки за дисциплину', 'gold'],
     ['course', 'Курс для новичков', `Уроки: ${passed} из ${lessons.length}${patterns ? `, паттерны: ${learned} из ${patterns.cards.length}` : ''}`, 'green'],
     ['trainer', 'Тренажёр', trainer ? `Решено кейсов: ${solved} из ${trainer.cases.length}` : 'Учебные ситуации', 'violet'],
     ['glossary', 'Словарь', 'Все термины курса', 'blue'],
@@ -1413,7 +1416,7 @@ function seasonDays() {
   const { meta: { season }, days } = seasonStore;
   const keys = new Set(S.tradesOf(days).filter((t) => !t.res).map((t) => t.day));
   if (season) {
-    const last = Math.min(S.daysBetween(season.date, S.dayKey()), S.SEASON_DAYS - 1);
+    const last = S.lastIndex(season, S.dayKey());
     for (let i = 0; i <= last; i += 1) keys.add(S.addDays(season.date, i));
   }
   return [...keys];
@@ -1452,6 +1455,7 @@ async function syncSeason() {
       if (JSON.stringify(seasonStore) !== before) {
         saveSeason();
         refreshRoot();
+        pushDay();
       }
       if (!sameJson(seasonStore.meta, cloudMeta)) await cloudCall('setItem', 'season', JSON.stringify(seasonStore.meta));
       for (const [key, value] of changed) await cloudCall('setItem', key, JSON.stringify(value));
@@ -1470,6 +1474,7 @@ function putRecord(day, id, record) {
   seasonStore.days[day] = S.cleanDay({ ...records, [id]: { ...record, at } });
   saveSeason();
   queueMicrotask(noticeAwards);
+  queueMicrotask(pushDay);
   syncSeason();
 }
 
@@ -1521,7 +1526,15 @@ function renderSeason() {
   if (s) celebrate(s);
 }
 
+// Сезон по общему календарю. Серия переходит, если прошлый сезон закончился накануне.
+function nextSeason(s) {
+  const { n, date } = S.seasonAt(S.dayKey());
+  if (!n) return { n: 0, date: S.dayKey() };
+  return { n, date, carry: s && S.addDays(s.end, 1) === date ? s.streak : 0 };
+}
+
 function renderSeasonStart() {
+  const cal = S.seasonAt(S.dayKey());
   app.innerHTML = `
     ${headerHtml()}
     <div class="hero card">
@@ -1533,19 +1546,19 @@ function renderSeasonStart() {
       ${['Перед входом запиши план', 'После сделки отметь результат и честно ответь, следовал ли плану', 'Нет хорошей ситуации? День без сделок тоже приносит очки', 'Каждый день решай новый короткий кейс'].map((text, i) => `
         <li><span class="step-num" aria-hidden="true">${i + 1}</span><span class="step-text">${text}</span></li>`).join('')}
     </ol>
+    <p class="note top-note">${cal.n ? `Сейчас идёт <b>Сезон ${cal.n}</b>, день ${cal.day} из ${S.SEASON_DAYS}. Присоединиться можно в любой день.` : 'Сейчас предсезон: можно освоиться. <b>1 января</b> стартует общий Сезон 1, а серия сохранится.'}</p>
     <form class="season-form card">
       <h2>Мои правила</h2>
       ${rulesFields(seasonRules())}
       <button class="btn">Начать сезон</button>
     </form>
     ${tilesHtml('Только начинаешь? Загляни в курс')}
-    <p class="disclaimer">Записи хранятся на твоём устройстве и в твоём облаке Telegram. Деньгами и биржей приложение не управляет.</p>`;
+    <p class="disclaimer">Записи хранятся на твоём устройстве и в твоём облаке Telegram. Если участвуешь в топе или включишь напоминания, сервер получает отметки дня, но не сделки и суммы. Деньгами и биржей приложение не управляет.</p>`;
 
   bindSeasonLinks();
   app.querySelector('form').onsubmit = (e) => {
     e.preventDefault();
-    const { past } = seasonStore.meta;
-    putMeta({ rules: readRules(e.target), season: { n: (past.at(-1)?.n || 0) + 1, date: S.dayKey() } });
+    putMeta({ rules: readRules(e.target), season: nextSeason() });
     haptic('success');
     render();
   };
@@ -1635,7 +1648,7 @@ const tilesHtml = (title) => `
   <section class="season-block">
     <h2>${title}</h2>
     <div class="tiles">
-      ${sectionList().slice(1).map(([id, name, note, color]) => `
+      ${sectionList().slice(2).map(([id, name, note, color]) => `
         <button class="tile card" data-tile="${id}">${icon(id, color)}<span class="lesson-title">${name}</span><span class="hint">${note}</span></button>`).join('')}
     </div>
   </section>`;
@@ -1712,6 +1725,8 @@ function bindSeasonLinks() {
     seasonStore.days = {};
     saveSeason();
     syncSeason();
+    if (server.state?.joined) callServer('reset');
+    pushed = '';
     render();
   };
 }
@@ -1725,9 +1740,10 @@ function renderSeasonDay(s) {
   app.innerHTML = `
     ${headerHtml()}
     <h1 tabindex="-1">Сезон дисциплины</h1>
-    <p class="lead">День ${s.day} из ${S.SEASON_DAYS}</p>
+    <p class="lead">${s.n ? `День ${s.day} из ${S.SEASON_DAYS}, Сезон ${s.n}` : 'Предсезон. 1 января стартует общий Сезон 1'}</p>
     ${streakCard(s)}
     ${stepCard(s)}
+    ${topCard()}
     ${rankCard()}
 
     <section class="season-block">
@@ -1749,6 +1765,7 @@ function renderSeasonDay(s) {
       </div>
     </section>
 
+    ${server.state && !server.state.remind && tg?.initData ? '<button class="btn btn-soft remind-hint" data-remind-on>🔔 Напоминать, если огонь не горит</button>' : ''}
     ${openTradesHtml(s.open)}
 
     <section class="season-block">
@@ -1765,6 +1782,8 @@ function renderSeasonDay(s) {
     <button class="btn btn-plain reset" data-reset>Удалить сезон</button>`;
 
   bindSeasonLinks();
+  const remindOn = app.querySelector('[data-remind-on]');
+  if (remindOn) remindOn.onclick = () => setReminder(true, server.state.hour);
   const skip = app.querySelector('[data-skip]');
   if (skip) skip.onclick = () => {
     putRecord(S.dayKey(), 'skip', { k: 'skip', on: !today.skip });
@@ -1779,24 +1798,25 @@ function renderSeasonDay(s) {
 function renderSeasonEnd(s) {
   app.innerHTML = `
     ${headerHtml()}
-    <h1 tabindex="-1">Сезон ${s.n} завершён</h1>
+    <h1 tabindex="-1">${S.seasonName(s.n)} завершён</h1>
     <p class="lead">Пройдено ступеней: ${s.step} из ${S.STEPS}</p>
     ${streakCard(s)}
     ${stepCard(s)}
+    ${topCard()}
     ${rankCard()}
     ${openTradesHtml(s.open)}
-    <button class="btn season-new" data-new>Начать новый сезон</button>
+    <button class="btn season-new" data-new>Перейти в Сезон ${S.seasonAt(S.dayKey()).n}</button>
     <button class="btn btn-soft season-report" data-view="s-report">Отчёт за сезон</button>
     ${tilesHtml('Учиться и считать')}
     <p class="disclaimer">${esc(course.disclaimer)}</p>
     <button class="btn btn-plain reset" data-reset>Удалить сезон</button>`;
   bindSeasonLinks();
   app.querySelector('[data-new]').onclick = async () => {
-    if (!(await ask('Начать новый сезон? Очки пойдут с нуля, итог этого сезона сохранится. Отчёт будет уже по новым сделкам.'))) return;
+    if (!(await ask('Перейти в новый сезон? Очки пойдут с нуля, а серия и итог этого сезона сохранятся. Отчёт будет уже по новым сделкам.'))) return;
     putMeta({
       past: [...seasonStore.meta.past.filter((p) => p.n !== s.n), { n: s.n, date: s.start, points: s.points, best: s.best }],
       awards: S.seasonAwards(s.totals, seasonStore.meta.awards),
-      season: { n: s.n + 1, date: S.dayKey() },
+      season: nextSeason(s),
     });
     render();
   };
@@ -1912,7 +1932,7 @@ function renderClose({ id, day }) {
 }
 
 /* Кейс дня */
-const caseOfDay = (s) => dailyCases[((s.n - 1) * S.SEASON_DAYS + s.day - 1) % dailyCases.length];
+const caseOfDay = (s) => dailyCases[S.caseIndex(s.n, s.day, dailyCases.length)];
 
 function renderDailyCase(s) {
   const today = S.dayKey();
@@ -2027,6 +2047,258 @@ document.addEventListener('visibilitychange', () => {
   else refreshRoot();
 });
 
+/* ---------- Сервер: топ сезона и напоминания ----------
+   Уходят только отметки сегодняшнего дня, без сделок, монет и сумм, и только если человек
+   участвует в топе или включил напоминания. Очки для топа сервер считает сам (bot/worker.js). */
+
+const API_URL = 'https://po-planu-bot.po-planu.workers.dev/api';
+const SERVER_KEY = 'trading-course:server'; // последний ответ, чтобы рамка была видна сразу
+const PRIZES_KEY = 'trading-course:prizes-seen';
+const server = { state: null, error: false };
+
+function cleanServer(raw) {
+  if (!raw || !Array.isArray(raw.top) || !Array.isArray(raw.places) || !Array.isArray(raw.winners)) return null;
+  return raw;
+}
+let seenPrizes = [];
+try {
+  server.state = cleanServer(parse(localStorage.getItem(SERVER_KEY)));
+  const saved = parse(localStorage.getItem(PRIZES_KEY));
+  if (Array.isArray(saved)) seenPrizes = saved;
+} catch {
+  // Хранилище недоступно: дождёмся ответа сервера.
+}
+
+// Запросы идут по очереди, чтобы старый ответ не затёр новый.
+let serverQueue = Promise.resolve(false);
+function callServer(op, data = {}) {
+  if (!tg?.initData) return Promise.resolve(false);
+  serverQueue = serverQueue.then(() => askServer(op, data));
+  return serverQueue;
+}
+
+async function askServer(op, data) {
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), CLOUD_TIMEOUT);
+  const before = JSON.stringify([server.state, server.error]);
+  try {
+    // Строка без заголовков: такой запрос не требует предварительной проверки браузером.
+    const response = await fetch(API_URL, { method: 'POST', keepalive: true, signal: stop.signal, body: JSON.stringify({ ...data, op, auth: tg.initData }) });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const state = cleanServer(await response.json());
+    if (!state) throw new Error('неверный ответ');
+    server.state = state;
+    server.error = false;
+    try {
+      localStorage.setItem(SERVER_KEY, JSON.stringify(state));
+    } catch {
+      // См. чтение выше.
+    }
+  } catch (error) {
+    server.error = true;
+    console.warn('Сервер недоступен:', error.message);
+  } finally {
+    clearTimeout(timer);
+  }
+  if (JSON.stringify([server.state, server.error]) !== before) refreshRoot();
+  noticePrizes();
+  return !server.error;
+}
+
+// Отметки сегодняшнего дня. Повторно то же самое не отправляем.
+let pushTimer = 0;
+let pushed = '';
+function pushDay() {
+  if (!server.state?.joined && !server.state?.remind) return;
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(sendDay, 400);
+}
+async function sendDay() {
+  clearTimeout(pushTimer);
+  pushTimer = 0;
+  const s = seasonNow();
+  if (!s) return;
+  const day = S.dayKey();
+  const answer = seasonStore.days[day]?.case;
+  const { done, broken, active } = s.today;
+  const data = {
+    day, active, broken, plan: done.plan, review: done.review, limits: done.limits,
+    streak: s.streak, tz: -new Date().getTimezoneOffset(), answer: answer ? { c: answer.c, a: answer.a } : null,
+  };
+  const text = JSON.stringify(data);
+  if (text === pushed) return;
+  pushed = text;
+  if (!(await callServer('day', data)) && pushed === text) pushed = '';
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    if (pushTimer) sendDay();
+  } else if (tg) {
+    callServer('state');
+    pushDay();
+  }
+});
+
+// Новое место в завершённом сезоне: показываем окно с кубком один раз.
+function noticePrizes() {
+  const fresh = (server.state?.places || []).filter((p) => !seenPrizes.includes(p.season));
+  if (!fresh.length) return;
+  seenPrizes.push(...fresh.map((p) => p.season));
+  try {
+    localStorage.setItem(PRIZES_KEY, JSON.stringify(seenPrizes));
+  } catch {
+    // Покажем ещё раз в следующий запуск.
+  }
+  newAwards.push(...fresh.map((p) => ({ ...p, prize: true })));
+  showNewAward();
+}
+
+function openPrize({ season, place, points }) {
+  awardBox.innerHTML = `
+    <div class="award-body c-gold is-done is-new">
+      <p class="award-new">Сезон ${season} завершён!</p>
+      <div class="award-medal">${badge(season, place)}</div>
+      <p class="tier">${pts(points)}</p>
+      <h2 id="award-title">${place <= 3 ? `${place} место в топе` : `${place} место, ты в топ-${place <= 10 ? 10 : 20}`}</h2>
+      <p>${place <= 3 ? 'Рамка и фон этого сезона уже надеты. Снять их можно в профиле.' : 'Значок сезона останется в профиле навсегда.'}</p>
+      <button class="btn btn-soft" data-brag>Похвастаться</button>
+      <button class="btn btn-plain" data-ok autofocus>Отлично</button>
+    </div>`;
+  bindAwardBox(null, `🏆 Сезон ${season}: ${place} место в топе`);
+}
+
+// Рамка, которую человек сейчас носит: { season, place } или null.
+const myWear = () => server.state?.places.find((p) => p.season === server.state.wear && p.place <= 3) || null;
+const framed = (avatar, wear) => `<span class="framed">${avatar}${wear ? frame(wear.season, wear.place) : ''}</span>`;
+const nameAvatar = (name) => `<span class="avatar" aria-hidden="true">${esc([...name][0]?.toUpperCase() || '')}</span>`;
+
+async function setReminder(on, hour) {
+  if (on && supports('6.9') && !(await new Promise((resolve) => tg.requestWriteAccess(resolve)))) {
+    showToast('Без разрешения бот не сможет написать', 'points', 3000);
+    return;
+  }
+  if (!(await callServer('remind', { on, hour, tz: -new Date().getTimezoneOffset() }))) {
+    showToast('Нет связи с сервером, попробуй позже', 'points', 3000);
+    return;
+  }
+  showToast(on ? `Напомню в ${hour}:00, если огонь не горит` : 'Напоминания выключены', 'points', 3000);
+  if (on) {
+    pushed = '';
+    sendDay();
+  }
+}
+
+const reminderHtml = () => {
+  if (!tg?.initData || !server.state) return '';
+  const { remind, hour } = server.state;
+  return `<section class="season-block">
+    <h2>Напоминания</h2>
+    <div class="season-form card reminder">
+      <p class="hint">${remind ? `Бот напишет в ${hour}:00, если сегодня огонь ещё не горит. Если не заходить неделю, он перестанет писать.` : 'Бот напишет вечером, если сегодня огонь ещё не горит. Для этого сервер запомнит твой номер в Telegram, время и отметки дня, без сделок и сумм.'}</p>
+      ${remind ? chips('hour', 'Время', [18, 20, 21, 22].map((h) => [h, `${h}:00`]), hour) : ''}
+      <button class="btn ${remind ? 'btn-soft' : ''}" type="button" data-remind>${remind ? 'Выключить' : '🔔 Включить'}</button>
+    </div>
+  </section>`;
+};
+
+/* Топ сезона */
+const topRow = (r) => `<li class="top-row ${r.me ? 'is-me' : ''} ${r.place <= 3 ? `place-${r.place}` : ''}">
+  <span class="top-place">${r.place}</span>${framed(nameAvatar(r.name), r.wear)}
+  <span class="top-name">${esc(r.name)}${r.me ? '<span class="hint">это ты</span>' : ''}</span><span class="task-points">${pts(r.points)}</span></li>`;
+
+const cupsHtml = (places) => `<div class="ranks cups">${places.map((p) => {
+  const text = `${badge(p.season, p.place)}<span class="rank-name">${p.place} место</span><span class="hint">${pts(p.points)}</span>`;
+  return p.place <= 3
+    ? `<button class="rank-card card c-gold" data-wear="${p.season}" aria-pressed="${server.state.wear === p.season}">${text}</button>`
+    : `<div class="rank-card card c-blue">${text}</div>`;
+}).join('')}</div>`;
+
+function renderTop() {
+  const cal = S.seasonAt(S.dayKey());
+  const n = cal.n || 1;
+  const { state } = server;
+  const inTelegram = Boolean(tg?.initData);
+  const live = state && state.season === cal.n; // ответ сервера о текущем сезоне
+  const top = live ? state.top : [];
+  const left = cal.n ? S.SEASON_DAYS - cal.day + 1 : -S.daysBetween(S.LAUNCH, S.dayKey());
+
+  app.innerHTML = `
+    ${headerHtml()}
+    <h1 tabindex="-1">Топ сезона</h1>
+    <p class="lead">${cal.n ? `Сезон ${n}, «${themeOf(n).name}». До конца: ${days(left)}` : `Сезон 1 стартует 1 января, осталось ${days(left)}`}</p>
+
+    ${!inTelegram ? '<p class="note top-note">Топ работает внутри Telegram: открой приложение через бота.</p>'
+      : !state ? `<p class="status">${server.error ? 'Нет связи с сервером. Попробуй открыть топ позже.' : 'Загружаем топ…'}</p>`
+        : `
+      ${state.joined ? '' : `<section class="card join">
+        <h2>Участвуешь?</h2>
+        <p>Соревнуемся в дисциплине, а не в прибыли. Другие участники увидят твоё имя из Telegram, очки и рамку. Сделки и суммы на сервер не попадают.</p>
+        <button class="btn" data-join>Участвовать</button>
+      </section>`}
+      ${top.length ? `<ol class="card top">${top.map(topRow).join('')}</ol>`
+        : `<p class="note top-note">${cal.n ? 'Очков пока ни у кого нет. Отметь сегодняшний день и стань первым.' : `Очки начнут считать 1 января. ${state.joined ? 'Ты уже в списке участников!' : ''}`}</p>`}
+      ${live && state.me && !top.some((r) => r.me) ? `<ol class="card top">${topRow({ ...state.me, name: userName(), me: true, wear: myWear() })}</ol>` : ''}
+      <p class="hint top-total">Участников: ${state.total}${server.error ? '. Нет связи, данные могли устареть' : ''}</p>`}
+
+    <section class="season-block">
+      <h2>Награды: Сезон ${n}, «${themeOf(n).name}»</h2>
+      <p class="hint block-hint">Остаются в профиле навсегда. В следующем сезоне рамки и значки будут другими.</p>
+      <div class="prizes">
+        ${[1, 2, 3].map((place) => `<div class="prize place-${place}">${backdrop(n, place)}${framed(avatarHtml(), { season: n, place })}${badge(n, place)}<span>${place === 1 ? 'Корона, рамка, фон и кубок' : 'Рамка, фон и кубок'}</span></div>`).join('')}
+        <div class="prize small card">${badge(n, 10)}<span>Места 4–10</span></div>
+        <div class="prize small card">${badge(n, 20)}<span>Места 11–20</span></div>
+      </div>
+    </section>
+
+    ${state?.winners.length ? `<section class="season-block"><h2>Победители прошлого сезона</h2><ol class="card top">${state.winners.map((r) => topRow({ ...r, wear: { season: state.season - 1, place: r.place } })).join('')}</ol></section>` : ''}
+
+    <section class="season-block">
+      <h2>Как считаем</h2>
+      <ul class="card top-rules">
+        <li>До 40 очков в день и по 30 за задания недели. Больше сделок не значит больше очков.</li>
+        <li>День засчитывается, только если отметить его в тот же день и с интернетом. Прошлые дни дописать нельзя.</li>
+        <li>В кейсе дня считается первый ответ.</li>
+        <li>При равных очках выше тот, у кого больше верных кейсов, потом тот, у кого длиннее серия. Если равно всё, место общее.</li>
+      </ul>
+    </section>
+    ${state?.joined && inTelegram ? '<button class="btn btn-plain reset" data-leave>Выйти из топа</button>' : ''}`;
+
+  bindHeader();
+  const join = app.querySelector('[data-join]');
+  if (join) join.onclick = async () => {
+    join.disabled = true;
+    if (await callServer('join')) {
+      haptic('success');
+      pushed = '';
+      sendDay();
+    } else {
+      join.disabled = false;
+      showToast('Нет связи с сервером, попробуй позже', 'points', 3000);
+    }
+  };
+  const leave = app.querySelector('[data-leave]');
+  if (leave) leave.onclick = async () => {
+    if (await ask('Выйти из топа? Твои очки этого сезона исчезнут из топа. Прогресс в приложении и полученные кубки останутся.')) callServer('leave');
+  };
+}
+
+// Место в топе на главной, нажатие открывает топ.
+const topCard = () => {
+  const { state } = server;
+  const cal = S.seasonAt(S.dayKey());
+  const me = state?.season === cal.n ? state.me : null;
+  const n = cal.n || 1;
+  return `
+    <button class="near my-rank card c-gold" data-tile="top">
+      ${badge(n, me ? me.place : 1)}
+      <span>
+        <span class="near-label">Топ сезона</span>
+        <span class="lesson-title">${me ? `${me.place} место` : cal.n ? (state?.joined ? 'Отметь день, чтобы попасть в топ' : 'Участвуй и получи рамку') : 'Старт 1 января'}</span>
+        <span class="hint">${me ? `${pts(me.points)} в топе` : 'Первым трём: рамка, фон и кубок'}</span>
+      </span>
+    </button>`;
+};
+
 /* ---------- Профиль ----------
    Достижения не хранятся, а считаются из прогресса и записей сезона. Исключение — прошлые сезоны
    (seasonStore.meta.awards): их дни в облаке больше не сверяются. */
@@ -2049,7 +2321,7 @@ const RANK_LOOK = {
   r6: ['compass', 'green'], r7: ['crown', 'flame'], r8: ['gem', 'blue'], r9: ['knight', 'red'], r10: ['legend', 'gold'],
 };
 const medalOf = (a) => medal(...AWARD_LOOK[a.id], a.tier);
-document.body.insertAdjacentHTML('beforeend', DEFS);
+document.body.insertAdjacentHTML('beforeend', DEFS + REWARD_DEFS);
 
 // Все достижения по группам: [название, подпись, [{ id, title, text, tier, value, goal, done }]].
 function awardGroups() {
@@ -2133,7 +2405,8 @@ function showNewAward() {
   if (awardBox.open || !newAwards.length) return;
   haptic('success');
   const next = newAwards.shift();
-  if (next.level) openLevel(next);
+  if (next.prize) openPrize(next);
+  else if (next.level) openLevel(next);
   else openAward(next, true);
 }
 
@@ -2200,7 +2473,7 @@ function avatarHtml() {
   const user = tgUser();
   const letter = user?.first_name && [...user.first_name][0].toUpperCase();
   const photo = /^https:/.test(user?.photo_url || '') ? `<img src="${esc(user.photo_url)}" alt="" referrerpolicy="no-referrer">` : '';
-  return `<span class="avatar" aria-hidden="true">${letter ? esc(letter) : `<svg viewBox="0 0 24 24">${ICONS.user}</svg>`}${photo}</span>`;
+  return `<span class="avatar" data-me aria-hidden="true">${letter ? esc(letter) : `<svg viewBox="0 0 24 24">${ICONS.user}</svg>`}${photo}</span>`;
 }
 app.addEventListener('error', (e) => {
   if (e.target.matches?.('.avatar img')) e.target.remove();
@@ -2208,12 +2481,12 @@ app.addEventListener('error', (e) => {
 
 function profileButton() {
   const fresh = earnedAwards().some((a) => !seenAwards.includes(a.id));
-  return `<button class="profile-btn" data-profile aria-label="Профиль${fresh ? ', есть новое достижение' : ''}">${avatarHtml()}<span class="level-badge" aria-hidden="true">${myRank().level}</span>${fresh ? '<span class="dot"></span>' : ''}</button>`;
+  return `<button class="profile-btn" data-profile aria-label="Профиль${fresh ? ', есть новое достижение' : ''}">${framed(avatarHtml(), myWear())}<span class="level-badge" aria-hidden="true">${myRank().level}</span>${fresh ? '<span class="dot"></span>' : ''}</button>`;
 }
 
 // Telegram подключается уже после первого показа, тогда подставляем имя и фото.
 function showUser() {
-  app.querySelectorAll('.avatar').forEach((el) => { el.outerHTML = avatarHtml(); });
+  app.querySelectorAll('.avatar[data-me]').forEach((el) => { el.outerHTML = avatarHtml(); });
   const name = app.querySelector('[data-name]');
   if (name) name.textContent = userName();
 }
@@ -2241,6 +2514,8 @@ function renderProfile() {
   const all = groups.flatMap(([, , list]) => list);
   const got = all.filter((a) => a.done).length;
   const near = nearestAward(all);
+  const wear = myWear();
+  const places = server.state?.places || [];
   const older = past.filter((p) => p.n !== s?.n).reverse();
   // Обложки: звания по уровням и полученные легендарные награды.
   const cards = [
@@ -2252,12 +2527,14 @@ function renderProfile() {
 
   app.innerHTML = `
     ${backButton('Назад')}
-    <section class="cover card c-${current.color}">
-      <div class="cover-face">${avatarHtml()}<span class="cover-badge">${current.image}</span></div>
+    <section class="cover card c-${wear ? 'gold has-backdrop' : current.color}">
+      ${wear ? backdrop(wear.season, wear.place) : ''}
+      <div class="cover-face">${framed(avatarHtml(), wear)}${wear ? '' : `<span class="cover-badge">${current.image}</span>`}</div>
       <h1 tabindex="-1" data-name>${esc(userName())}</h1>
       <p class="level-title">${current.title}</p>
+      ${wear ? `<p class="cup-line">🏆 ${wear.place} место, Сезон ${wear.season}</p>` : ''}
       <div class="cover-rank"><p>Личный уровень <b>${rank.level} из ${S.RANKS.length}</b></p>${rankBar(rank)}</div>
-      ${s ? `<p class="hint">Сезон ${s.n}: ступень ${s.step} из ${S.STEPS}, ${pts(s.points)}</p>` : ''}
+      ${s ? `<p class="hint">${S.seasonName(s.n)}: ступень ${s.step} из ${S.STEPS}, ${pts(s.points)}</p>` : ''}
       <dl class="stats">
         <div><dt>Серия</dt><dd>${s?.streak || 0}</dd></div>
         <div><dt>Рекорд</dt><dd>${best}</dd></div>
@@ -2276,6 +2553,12 @@ function renderProfile() {
         <span class="near-bar"><span class="bar" aria-hidden="true"><span style="width:${(near.value / near.goal) * 100}%"></span></span>${near.value} из ${near.goal}</span>
       </span>
     </button>` : ''}
+
+    <section class="season-block">
+      <h2>Кубки сезонов</h2>
+      ${places.length ? `${places.some((p) => p.place <= 3) ? '<p class="hint block-hint">Нажми на кубок, чтобы надеть или снять рамку и фон этого сезона.</p>' : ''}${cupsHtml(places)}` : '<button class="btn btn-soft" data-to-top>Пока пусто. Посмотреть топ и награды</button>'}
+    </section>
+    ${reminderHtml()}
 
     <section class="season-block">
       <h2>Обложки</h2>
@@ -2305,7 +2588,7 @@ function renderProfile() {
         ${older.map((p) => {
           const step = S.stepOf(p.points);
           return `<li>${icon('season', stepColor(step))}
-            <span>Сезон ${p.n}<span class="hint">С ${shortDay(p.date)}.${p.date.slice(0, 4)}, ступень ${step} из ${S.STEPS}${p.best ? `, рекорд ${days(p.best)}` : ''}</span></span>
+            <span>${S.seasonName(p.n)}<span class="hint">С ${shortDay(p.date)}.${p.date.slice(0, 4)}, ступень ${step} из ${S.STEPS}${p.best ? `, рекорд ${days(p.best)}` : ''}</span></span>
             <span class="task-points">${pts(p.points)}</span></li>`;
         }).join('')}
       </ul>
@@ -2323,6 +2606,16 @@ function renderProfile() {
       window.scrollTo(0, scrollY);
       app.querySelector(`[data-cover="${btn.dataset.cover}"]`).focus({ preventScroll: true });
     };
+  });
+  const toTop = app.querySelector('[data-to-top]');
+  if (toTop) toTop.onclick = () => go({ tab: 'top' });
+  app.querySelectorAll('[data-wear]').forEach((btn) => {
+    btn.onclick = () => callServer('wear', { season: btn.getAttribute('aria-pressed') === 'true' ? 0 : Number(btn.dataset.wear) });
+  });
+  const remind = app.querySelector('[data-remind]');
+  if (remind) remind.onclick = () => setReminder(!server.state.remind, server.state.hour);
+  app.querySelectorAll('[name=hour]').forEach((input) => {
+    input.onchange = () => setReminder(true, Number(input.value));
   });
   const begin = app.querySelector('[data-start]');
   if (begin) begin.onclick = () => go(null);
@@ -2386,6 +2679,7 @@ function goBack() {
 function renderRoot() {
   const { view, tab = viewSection(view) } = history.state || {};
   if (tab === 'tools') renderTools();
+  else if (tab === 'top') renderTop();
   else if (tab === 'glossary') renderGlossary();
   else if (tab === 'trainer') renderTrainer();
   else if (tab === 'patterns') renderPatterns();
@@ -2472,6 +2766,7 @@ function connectTelegram() {
     tg.ready();
     tg.expand();
     showUser();
+    callServer('state').then(pushDay);
     syncBackButton();
     syncCloud();
     // Вернулись в приложение: за это время могли пройти урок на другом устройстве.
