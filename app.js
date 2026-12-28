@@ -401,6 +401,7 @@ const ICONS = {
   trainer: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r=".8"/>',
   glossary: '<path d="M5 20l5.5-15h1L17 20M7 15h8M19 8v6M22 11h-6"/>',
   tools: '<rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M9 7.5h6M9 12h.01M12 12h.01M15 12h.01M9 16h.01M12 16h.01M15 16h.01"/>',
+  journal: '<path d="M7 3h11a1.5 1.5 0 0 1 1.5 1.500V21H7a2.500 2.500 0 0 1-2.500-2.500V5.500A2.500 2.500 0 0 1 7 3zM4.500 18.500A2.500 2.500 0 0 1 7 16h12.500M8.500 11.500l2.500-2.500 2 1.500 3-3.500"/>',
   plan: '<path d="M14 5l5 5L9 20H4v-5zM12 7l5 5"/>',
   review: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
   limits: '<path d="M12 3l7.5 3v5.5c0 4.5-3 7.5-7.5 9.5-4.5-2-7.5-5-7.5-9.5V6z"/>',
@@ -445,6 +446,7 @@ function sectionList() {
   return [
     ['season', 'Сезон дисциплины', season ? `Ступень ${season.step} из ${S.STEPS}, серия: ${days(season.streak)}` : '30 дней, ступени и задания', 'flame'],
     ['top', 'Топ сезона', server.state?.me ? `Твоё место: ${server.state.me.place}` : 'Рамки и кубки за дисциплину', 'gold'],
+    ['journal', 'Дневник сделок', journalNote(), 'green'],
     ['course', 'Курс для новичков', `Уроки: ${passed} из ${lessons.length}${patterns ? `, паттерны: ${learned} из ${patterns.cards.length}` : ''}`, 'green'],
     ['trainer', 'Тренажёр', trainer ? `Решено кейсов: ${solved} из ${trainer.cases.length}` : 'Учебные ситуации', 'violet'],
     ['glossary', 'Словарь', 'Все термины курса', 'blue'],
@@ -1417,10 +1419,11 @@ function saveSeason() {
   }
 }
 
-// Дни, которые нужно сверить с облаком: текущий сезон и дни с ещё открытыми сделками.
+// Дни, которые нужно сверить с облаком: текущий сезон, дни с ещё открытыми сделками и всё, что меняли в этом запуске.
+const touchedDays = new Set();
 function seasonDays() {
   const { meta: { season }, days } = seasonStore;
-  const keys = new Set(S.tradesOf(days).filter((t) => !t.res).map((t) => t.day));
+  const keys = new Set([...touchedDays, ...S.tradesOf(days).filter((t) => !t.res).map((t) => t.day)]);
   if (season) {
     const last = S.lastIndex(season, S.dayKey());
     for (let i = 0; i <= last; i += 1) keys.add(S.addDays(season.date, i));
@@ -1478,6 +1481,7 @@ function putRecord(day, id, record) {
   // Время записи всегда растёт, даже если часы телефона перевели назад.
   const at = Math.max(Date.now(), (records[id]?.at || 0) + 1, seasonStore.meta.resetAt + 1);
   seasonStore.days[day] = S.cleanDay({ ...records, [id]: { ...record, at } });
+  touchedDays.add(day);
   saveSeason();
   queueMicrotask(noticeAwards);
   queueMicrotask(pushDay);
@@ -1654,7 +1658,7 @@ const tilesHtml = (title) => `
   <section class="season-block">
     <h2>${title}</h2>
     <div class="tiles">
-      ${sectionList().slice(2).map(([id, name, note, color]) => `
+      ${sectionList().slice(3).map(([id, name, note, color]) => `
         <button class="tile card" data-tile="${id}">${icon(id, color)}<span class="lesson-title">${name}</span><span class="hint">${note}</span></button>`).join('')}
     </div>
   </section>`;
@@ -1784,6 +1788,7 @@ function renderSeasonDay(s) {
       </ul>
     </section>
 
+    ${journalCard()}
     ${passCard()}
     <button class="btn btn-soft season-report" data-view="s-report">Отчёт: сделки по плану и без</button>
     <button class="btn btn-plain" data-view="s-rules">Изменить мои правила</button>
@@ -1817,6 +1822,7 @@ function renderSeasonEnd(s) {
     ${openTradesHtml(s.open)}
     <button class="btn season-new" data-new>Перейти в Сезон ${S.seasonAt(S.dayKey()).n}</button>
     <button class="btn btn-soft season-report" data-view="s-report">Отчёт за сезон</button>
+    ${journalCard()}
     ${passCard()}
     ${tilesHtml('Учиться и считать')}
     <p class="disclaimer">${esc(course.disclaimer)}</p>
@@ -1849,6 +1855,7 @@ function renderPlan() {
       ${chips('side', 'Направление', [['long', 'Лонг'], ['short', 'Шорт']], 'long')}
       ${chips('why', 'Почему вхожу', Object.entries(S.REASONS), '')}
       <label class="field"><span>Риск, % депозита</span><input name="risk" inputmode="decimal" maxlength="6" autocomplete="off" value="${num(risk)}"></label>
+      ${noteField('', 'Что видишь на графике, где стоп и цель')}
       <label class="check"><input type="checkbox" name="stop"><span><span class="check-title">Ставлю стоп сразу</span><span class="check-text">Знаю цену, при которой идея неверна.</span></span></label>
       <label class="check"><input type="checkbox" name="late"><span><span class="check-title">Я уже вошёл без плана</span><span class="check-text">Записать всё равно стоит: отчёт покажет цену таких входов.</span></span></label>
       <div class="plan-warnings" aria-live="polite"></div>
@@ -1863,7 +1870,7 @@ function renderPlan() {
     const data = new FormData(form);
     return {
       k: 't', sym: data.get('sym').trim().toUpperCase(), side: data.get('side'), why: data.get('why'),
-      risk: toNumber(data.get('risk')), stop: data.has('stop'), late: data.has('late'),
+      risk: toNumber(data.get('risk')), stop: data.has('stop'), late: data.has('late'), note: data.get('note'),
     };
   };
   form.oninput = () => {
@@ -1876,7 +1883,8 @@ function renderPlan() {
     e.preventDefault();
     const trade = read();
     const error = !trade.why ? 'Выбери причину входа. Если её нет, лучше пропустить сделку.'
-      : !(trade.risk > 0 && trade.risk <= 100) ? 'Укажи риск числом от 0 до 100.' : '';
+      : !(trade.risk > 0 && trade.risk <= 100) ? 'Укажи риск числом от 0 до 100.'
+        : !fitsDay(S.dayKey(), 'new', { ...trade, k: 't', at: Date.now(), sum: 1, cd: S.dayKey() }) ? NO_ROOM : '';
     if (error) {
       form.querySelector('.form-error').textContent = error;
       return;
@@ -1891,6 +1899,11 @@ function renderPlan() {
     goBack();
   };
 }
+
+const noteField = (value, hint) => `<label class="field"><span>Заметка</span><textarea name="note" rows="2" maxlength="${S.NOTE_SIZE}" placeholder="${hint}">${esc(value)}</textarea></label>`;
+// Записи дня должны поместиться в одно значение облака Telegram. Запас нужен на результаты и кейс дня.
+const NO_ROOM = 'Записи этого дня не помещаются. Сократи заметку.';
+const fitsDay = (day, id, record) => JSON.stringify({ ...seasonStore.days[day], [id]: record }).length <= S.DAY_SIZE - (id === 'new' ? 300 : 0);
 
 /* Результат сделки */
 function renderClose({ id, day }) {
@@ -2040,6 +2053,7 @@ function seasonScreen({ view, id, day }) {
   const s = seasonNow();
   if (!s) return null;
   if (view === 's-report') return () => renderReport(s);
+  if (view === 's-trade') return seasonStore.days[day]?.[id]?.k === 't' ? () => renderTrade({ id, day }) : null;
   if (view === 's-close') {
     const trade = seasonStore.days[day]?.[id];
     return trade?.k === 't' && !trade.res ? () => renderClose({ id, day }) : null;
@@ -2059,6 +2073,275 @@ document.addEventListener('visibilitychange', () => {
   if (history.state?.view === 's-case') render();
   else refreshRoot();
 });
+
+/* ---------- Дневник сделок ----------
+   Все записи, не только этого сезона. Деньги считаем по дню закрытия. */
+
+const PERIODS = [['week', '7 дней', 7], ['month', '30 дней', 30], ['season', 'Сезон'], ['all', 'Всё']];
+const JOURNAL_PAGE = 40; // сделок на экране, остальные по кнопке
+let journalPeriod = 'all';
+let journalShown = JOURNAL_PAGE;
+
+const allTrades = () => S.tradesOf(seasonStore.days);
+const tradesWord = (n) => `${n} ${plural(n, 'сделка', 'сделки', 'сделок')}`;
+const journalNote = () => {
+  const n = allTrades().length;
+  return n ? `Записано: ${tradesWord(n)}` : 'Все сделки, итог и средние';
+};
+// Округляем до центов одинаково для плюса и минуса.
+const cents = (n) => (Math.sign(n) * Math.round(Math.abs(n) * 100 + 1e-7)) / 100 || 0;
+const moneyOr = (n) => (n === null ? '—' : money(cents(n)));
+
+function closedIn(period) {
+  const { season } = seasonStore.meta;
+  const today = S.dayKey();
+  const length = PERIODS.find(([id]) => id === period)[2];
+  const from = length ? S.addDays(today, 1 - length) : period === 'season' && season ? season.date : '';
+  return allTrades().filter((t) => t.res && t.cd >= from);
+}
+
+const journalCard = () => {
+  const j = S.journal(closedIn('all'));
+  return `
+    <button class="near my-rank journal-card card c-green" data-tile="journal">
+      ${icon('journal', 'green')}
+      <span>
+        <span class="near-label">Дневник сделок</span>
+        <span class="lesson-title">${j.count ? `Итог: ${money(cents(j.total))}` : 'Записей пока нет'}</span>
+        <span class="hint">${j.count ? `Закрыто: ${tradesWord(j.count)}, в плюс ${Math.round((j.wins / j.count) * 100)}%` : 'Здесь соберутся все сделки и средние'}</span>
+      </span>
+    </button>`;
+};
+
+/* Линия итога: сколько накопилось после каждой закрытой сделки. */
+function lineChart(line) {
+  const [W, H, top, bottom] = [320, 120, 10, 10];
+  const totals = [0, ...line.map((p) => p.total)];
+  const [min, max] = [Math.min(...totals), Math.max(...totals)];
+  const x = (i) => (i / (totals.length - 1)) * W;
+  const y = (v) => top + ((max - v) / (max - min || 1)) * (H - top - bottom);
+  const path = totals.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join('');
+  return `
+    <figure class="money-line">
+      <figcaption>Как менялся итог</figcaption>
+      <div class="line-box" tabindex="0" role="img" aria-label="Итог после каждой сделки: минимум ${money(cents(min))}, максимум ${money(cents(max))}, сейчас ${money(cents(totals.at(-1)))}. Все сделки есть в списке ниже.">
+        <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
+          <path class="line-zero" d="M0 ${y(0).toFixed(1)}H${W}"/>
+          <path class="line-area" d="${path}L${W} ${y(0).toFixed(1)}L0 ${y(0).toFixed(1)}z"/>
+          <path class="line-main" d="${path}"/>
+        </svg>
+        <i class="line-hair" hidden></i><i class="line-dot" style="left:100%;top:${(y(totals.at(-1)) / H) * 100}%"></i>
+        <span class="line-tip" hidden><b></b><span></span></span>
+      </div>
+      <p class="line-ends hint"><span>${shortDay(line[0].day)}</span><span>${shortDay(line.at(-1).day)}</span></p>
+    </figure>`;
+}
+function bindLine(line) {
+  const box = app.querySelector('.line-box');
+  if (!box) return;
+  const totals = [0, ...line.map((p) => p.total)];
+  const [min, max] = [Math.min(...totals), Math.max(...totals)];
+  const [hair, dot, tip] = ['.line-hair', '.line-dot', '.line-tip'].map((s) => box.querySelector(s));
+  const last = line.length;
+  let index = last;
+  const show = (i, on = true) => {
+    index = Math.min(Math.max(i, 1), last);
+    const left = (index / last) * 100;
+    hair.hidden = !on;
+    tip.hidden = !on;
+    hair.style.left = `${left}%`;
+    dot.style.left = `${left}%`;
+    dot.style.top = `${((10 + ((max - totals[index]) / (max - min || 1)) * 100) / 120) * 100}%`;
+    tip.firstChild.textContent = money(cents(totals[index]));
+    tip.lastChild.textContent = `${shortDay(line[index - 1].day)}, сделка ${money(line[index - 1].money)}`;
+    tip.style.left = `${left}%`;
+    tip.style.transform = `translateX(-${left}%)`;
+  };
+  const move = (e) => {
+    const area = box.getBoundingClientRect();
+    show(Math.round(((e.clientX - area.left) / area.width) * last));
+  };
+  box.onpointerdown = move;
+  box.onpointermove = move;
+  box.onpointerleave = () => show(last, false);
+  box.onfocus = () => show(index);
+  box.onblur = () => show(last, false);
+  box.onkeydown = (e) => {
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    show(index + step);
+  };
+}
+
+const tradeRow = (t) => `<li><button class="lesson trade" data-open-trade="${esc(t.id)}" data-day="${t.day}">
+  <span><span class="lesson-title">${esc(tradeName(t))}</span>
+  <span class="lesson-meta">${S.REASONS[t.why]}${t.res ? (S.byPlan(t) ? ', по плану' : ', не по плану') : `, риск ${num(t.risk)}%`}</span>
+  ${t.note ? `<span class="lesson-meta trade-note">${esc(t.note)}</span>` : ''}</span>
+  <span class="${t.res ? tone(moneyColor(t.sum === null ? (t.res === 'plus' ? 1 : -1) : S.profit(t))) : 'trade-action'} trade-sum">${!t.res ? 'Открыта' : t.res === 'zero' ? '$0' : t.sum === null ? (t.res === 'plus' ? 'плюс' : 'минус') : money(S.profit(t))}</span>
+</button></li>`;
+
+function renderJournal() {
+  loadOldDays();
+  const s = seasonNow();
+  const closed = closedIn(journalPeriod).sort((a, b) => b.cd.localeCompare(a.cd) || b.at - a.at);
+  const open = allTrades().filter((t) => !t.res).reverse();
+  const j = S.journal(closed);
+  const shown = closed.slice(0, journalShown);
+  const byDay = Map.groupBy ? Map.groupBy(shown, (t) => t.cd) : shown.reduce((map, t) => map.set(t.cd, [...(map.get(t.cd) || []), t]), new Map());
+  const dayName = (day) => (day === S.dayKey() ? 'Сегодня' : day === S.addDays(S.dayKey(), -1) ? 'Вчера' : `${shortDay(day)}${day.slice(0, 4) === S.dayKey().slice(0, 4) ? '' : `.${day.slice(0, 4)}`}`);
+  const stat = (name, value, color) => `<div><dt>${name}</dt><dd class="${tone(color)}">${value}</dd></div>`;
+
+  app.innerHTML = `
+    ${headerHtml()}
+    <h1 tabindex="-1">Дневник сделок</h1>
+    ${allTrades().length ? `
+    <form class="journal-period">${chips('period', 'Период', PERIODS.filter(([id]) => id !== 'season' || s).map(([id, name]) => [id, name]), journalPeriod)}</form>
+    <section class="card journal-total">
+      <p class="hint">Итог</p>
+      <p class="journal-sum ${tone(moneyColor(j.total))}">${money(cents(j.total))}</p>
+      <p class="hint">${j.count ? `${tradesWord(j.count)}, в плюс ${j.wins} (${Math.round((j.wins / j.count) * 100)}%)` : 'За этот период закрытых сделок нет'}</p>
+      ${j.line.length > 1 ? lineChart(j.line) : ''}
+      ${j.count ? `<dl class="journal-stats">
+        ${stat('Заработано', money(cents(j.won)), moneyColor(j.won))}
+        ${stat('Потеряно', money(cents(j.lost)), moneyColor(j.lost))}
+        ${stat('Средняя сделка', moneyOr(j.average), moneyColor(j.average || 0))}
+        ${stat('Средний плюс', moneyOr(j.plus), moneyColor(j.plus || 0))}
+        ${stat('Средний минус', moneyOr(j.minus), moneyColor(j.minus || 0))}
+        ${stat('Лучшая', moneyOr(j.best), moneyColor(j.best || 0))}
+        ${stat('Худшая', moneyOr(j.worst), moneyColor(j.worst || 0))}
+      </dl>` : ''}
+      ${j.unknown ? `<p class="hint">Без суммы: ${tradesWord(j.unknown)}, в деньгах они не учтены. Открой сделку и допиши сумму.</p>` : ''}
+    </section>` : '<p class="note top-note">Записывай план перед входом, а потом результат. Здесь появятся все сделки, общий итог, средний плюс и средний минус.</p>'}
+
+    ${s && !s.finished ? '<button class="btn journal-new" data-view="s-plan">Записать сделку</button>' : '<button class="btn journal-new" data-to-season>Открыть сезон, чтобы записывать сделки</button>'}
+
+    ${open.length ? `<section class="season-block"><h2>Открытые <span class="today-points">${open.length}</span></h2><ol class="lessons card">${open.map(tradeRow).join('')}</ol></section>` : ''}
+    ${shown.length ? `<section class="season-block"><h2>Закрытые</h2>
+      ${[...byDay].map(([day, list]) => `<h3 class="journal-day"><span>${dayName(day)}</span><span>${list.some((t) => t.res !== 'zero' && t.sum === null) ? '' : money(cents(list.reduce((sum, t) => sum + S.profit(t), 0)))}</span></h3>
+        <ol class="lessons card">${list.map(tradeRow).join('')}</ol>`).join('')}
+      ${closed.length > shown.length ? `<button class="btn btn-soft journal-more" data-more>Показать ещё, осталось ${closed.length - shown.length}</button>` : ''}
+    </section>` : ''}
+    ${s ? '<button class="btn btn-soft season-report" data-view="s-report">Отчёт: сделки по плану и без</button>' : ''}
+    <p class="disclaimer">Дневник хранится на твоём устройстве и в твоём облаке Telegram. На наш сервер сделки не попадают.</p>`;
+
+  bindHeader();
+  bindLine(j.line);
+  const again = () => {
+    const { scrollY } = window;
+    renderJournal();
+    window.scrollTo(0, scrollY);
+  };
+  app.querySelectorAll('[name=period]').forEach((input) => {
+    input.onchange = () => {
+      journalPeriod = input.value;
+      journalShown = JOURNAL_PAGE;
+      again();
+      app.querySelector(`[name=period][value="${journalPeriod}"]`).focus({ preventScroll: true });
+    };
+  });
+  app.querySelectorAll('[data-view]').forEach((btn) => { btn.onclick = () => go({ view: btn.dataset.view }); });
+  app.querySelectorAll('[data-open-trade]').forEach((btn) => {
+    btn.onclick = () => {
+      history.replaceState({ ...history.state, scroll: window.scrollY }, '');
+      go({ view: 's-trade', id: btn.dataset.openTrade, day: btn.dataset.day });
+    };
+  });
+  const more = app.querySelector('[data-more]');
+  if (more) more.onclick = () => {
+    journalShown += JOURNAL_PAGE;
+    again();
+  };
+  const toSeason = app.querySelector('[data-to-season]');
+  if (toSeason) toSeason.onclick = () => openSection('season');
+}
+
+/* Одна сделка: все поля, правка суммы, причины и заметки.
+   Ответ «следовал ли плану» и нарушения не меняются: отчёт должен оставаться честным. */
+function renderTrade({ id, day }) {
+  const t = seasonStore.days[day][id];
+  const broken = { stop: 'Без стопа', risk: 'Риск выше правила', limit: 'После дневного лимита' };
+  const row = (text, value) => `<div class="row"><span>${text}</span><span>${value}</span></div>`;
+  app.innerHTML = `
+    ${backButton('Назад')}
+    <h1 tabindex="-1">${esc(tradeName(t))}</h1>
+    ${t.res ? `<p class="journal-sum ${tone(moneyColor(t.sum === null ? 0 : S.profit(t)))}">${t.sum === null && t.res !== 'zero' ? `<span class="sum-none">${t.res === 'plus' ? 'Плюс' : 'Минус'}, сумма не указана</span>` : money(S.profit(t))}</p>` : '<p class="lead">Сделка ещё открыта</p>'}
+    <div class="visual card"><div class="rows">
+      ${row('Открыта', shortDay(day))}
+      ${t.res ? row('Закрыта', shortDay(t.cd)) : ''}
+      ${row('Риск', `${num(t.risk)}%`)}
+      ${row('Стоп', t.stop ? 'стоял сразу' : 'не отмечен')}
+      ${t.res ? row('По плану', S.byPlan(t) ? 'да' : 'нет') : ''}
+      ${[t.late && 'Вход без плана', ...t.v.map((v) => broken[v]), t.res && !t.ok && S.ERRORS[t.err]].filter(Boolean).map((text) => row('Нарушение', text)).join('')}
+    </div></div>
+    ${t.res ? '' : '<button class="btn trade-close" data-close-trade>Закрыть сделку</button>'}
+    <form class="season-form card" novalidate>
+      <h2>Правка</h2>
+      ${chips('why', 'Почему вошёл', Object.entries(S.REASONS), t.why)}
+      ${t.res && t.res !== 'zero' ? `${chips('res', 'Результат', [['plus', 'Плюс'], ['minus', 'Минус']], t.res)}
+      <label class="field"><span>Сумма с учётом комиссии, $</span><input name="sum" inputmode="decimal" maxlength="14" autocomplete="off" value="${t.sum === null ? '' : String(t.sum).replace('.', ',')}"></label>` : ''}
+      ${noteField(t.note || '', 'Что сработало, что нет, что сделаешь иначе')}
+      <button class="btn">Сохранить</button>
+      <p class="form-error" role="alert"></p>
+    </form>
+    <button class="btn btn-plain reset" data-delete>Удалить запись</button>`;
+  bindBack();
+  const close = app.querySelector('[data-close-trade]');
+  if (close) close.onclick = () => go({ view: 's-close', id, day });
+  const form = app.querySelector('form');
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const data = new FormData(form);
+    const next = { ...t, why: data.get('why'), note: data.get('note').trim() };
+    if (data.has('sum')) {
+      const text = data.get('sum').trim();
+      next.res = data.get('res');
+      next.sum = text ? toNumber(text) : null;
+    }
+    const error = Number.isNaN(next.sum) ? 'Сумму укажи числом без минуса или оставь поле пустым.' : !fitsDay(day, id, next) ? NO_ROOM : '';
+    form.querySelector('.form-error').textContent = error;
+    if (error) return;
+    putRecord(day, id, next);
+    haptic('success');
+    goBack();
+  };
+  app.querySelector('[data-delete]').onclick = async () => {
+    if (!(await ask('Удалить запись о сделке? Очки и отчёт пересчитаются.'))) return;
+    putRecord(day, id, { k: 'x' });
+    goBack();
+  };
+}
+
+// Дни прошлых сезонов обычно лежат на устройстве. На новом телефоне берём их из облака, один раз за запуск.
+let oldDays = '';
+async function loadOldDays() {
+  if (oldDays || !supports('6.9') || !tg.CloudStorage) return;
+  oldDays = 'loading';
+  try {
+    const skip = new Set(seasonDays());
+    const keys = (await cloudCall('getKeys')).filter((key) => /^season_\d{4}-\d{2}-\d{2}$/.test(key) && !skip.has(key.slice(7)));
+    let changed = false;
+    for (let i = 0; i < keys.length; i += 60) {
+      const part = await cloudCall('getItems', keys.slice(i, i + 60));
+      for (const [key, value] of Object.entries(part)) {
+        const day = key.slice(7);
+        const merged = S.mergeDay(seasonStore.days[day], S.cleanDay(parse(value)), seasonStore.meta.resetAt);
+        if (Object.keys(merged).length && !sameJson(merged, seasonStore.days[day])) {
+          seasonStore.days[day] = merged;
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      saveSeason();
+      refreshRoot();
+    }
+    oldDays = 'done';
+  } catch (error) {
+    oldDays = '';
+    console.warn('Прошлые сделки из облака не загрузились:', error.message);
+  }
+}
 
 /* ---------- Сервер: топ сезона и напоминания ----------
    Уходят только отметки сегодняшнего дня, без сделок, монет и сумм, и только если человек
@@ -3002,6 +3285,7 @@ function renderRoot() {
   const { view, tab = viewSection(view) } = history.state || {};
   if (tab === 'tools') renderTools();
   else if (tab === 'top') renderTop();
+  else if (tab === 'journal') renderJournal();
   else if (tab === 'glossary') renderGlossary();
   else if (tab === 'trainer') renderTrainer();
   else if (tab === 'patterns') renderPatterns();

@@ -21,6 +21,8 @@ export const DAILY_POINTS = 10;
 export const WEEK_POINTS = 30;
 export const FREEZES = 2;
 export const MAX_TRADES = 15; // в день: записи дня должны поместиться в одно значение CloudStorage (4096 символов)
+export const DAY_SIZE = 4000; // то же ограничение для дня с заметками
+export const NOTE_SIZE = 160;
 
 export const REASONS = {
   level: 'От уровня',
@@ -172,6 +174,8 @@ function cleanRecord(r) {
     trade.ok = flag(r.ok);
     if (!trade.ok) trade.err = Object.hasOwn(ERRORS, r.err) ? r.err : 'other';
   }
+  const note = typeof r.note === 'string' ? r.note.trim().slice(0, NOTE_SIZE) : '';
+  if (note) trade.note = note;
   return trade;
 }
 
@@ -457,5 +461,33 @@ export function insights(closed) {
     weak: groups.filter((g) => g.money < 0).sort((a, b) => a.money - b.money).slice(0, 3),
     strong: groups.filter((g) => g.money > 0).sort((a, b) => b.money - a.money).slice(0, 2),
     ...parts,
+  };
+}
+
+/* ---------- Дневник ---------- */
+
+// Итоги закрытых сделок. Сделки без суммы в деньги не входят: сколько их, видно в unknown.
+export function journal(closed) {
+  const list = [...closed].sort((a, b) => a.cd.localeCompare(b.cd) || a.at - b.at);
+  const known = list.filter((t) => t.res === 'zero' || t.sum !== null);
+  const sums = known.map(profit);
+  const plus = sums.filter((n) => n > 0);
+  const minus = sums.filter((n) => n < 0);
+  const add = (values) => values.reduce((sum, n) => sum + n, 0);
+  let total = 0;
+  return {
+    count: list.length,
+    unknown: list.length - known.length,
+    wins: list.filter((t) => t.res === 'plus').length,
+    total: add(sums), won: add(plus), lost: add(minus),
+    average: known.length ? add(sums) / known.length : null,
+    plus: plus.length ? add(plus) / plus.length : null,
+    minus: minus.length ? add(minus) / minus.length : null,
+    best: plus.length ? Math.max(...plus) : null,
+    worst: minus.length ? Math.min(...minus) : null,
+    line: known.map((t) => {
+      total += profit(t);
+      return { day: t.cd, money: profit(t), total };
+    }),
   };
 }
