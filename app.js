@@ -1,4 +1,5 @@
 import * as S from './season.js';
+import * as B from './binance.js';
 import { DEFS, TIERS, medal, picture } from './art.js';
 import { REWARD_DEFS, backdrop, badge, frame, themeOf, ring, passBack, pin } from './rewards.js';
 
@@ -1736,6 +1737,7 @@ function bindSeasonLinks() {
     if (!(await ask('Удалить сезон со всей историей: очки, сделки, отчёт, прошлые сезоны и награды за дисциплину? Личный уровень снизится. Вернуть это будет нельзя. Уроки, паттерны и тренажёр останутся.'))) return;
     seasonStore.meta = { ...S.cleanMeta(null), resetAt: Math.max(Date.now(), seasonStore.meta.resetAt + 1) };
     seasonStore.days = {};
+    forgetBinance();
     saveSeason();
     syncSeason();
     if (server.state?.joined) callServer('reset');
@@ -1842,7 +1844,8 @@ function renderSeasonEnd(s) {
 /* План сделки */
 function renderPlan() {
   const { limit, risk } = seasonRules();
-  const { losses, opened } = seasonNow().today;
+  const { losses: own, opened } = seasonNow().today;
+  const losses = own + allTrades().filter((t) => t.bin && t.res === 'minus' && t.cd === S.dayKey()).length;
   const full = Object.values(seasonStore.days[S.dayKey()] || {}).filter((r) => ['t', 'x'].includes(r.k)).length >= S.MAX_TRADES;
 
   app.innerHTML = `
@@ -1908,13 +1911,16 @@ const fitsDay = (day, id, record) => JSON.stringify({ ...seasonStore.days[day], 
 /* Результат сделки */
 function renderClose({ id, day }) {
   const trade = seasonStore.days[day][id];
+  const found = binLinks(S.tradesOf(seasonStore.days)).get(id);
+  const real = found && binTrade(found);
   app.innerHTML = `
     ${backButton('Сезон')}
     <h1 tabindex="-1">${esc(tradeName(trade))}</h1>
     <p class="lead">${S.REASONS[trade.why]}, риск ${num(trade.risk)}%, открыта ${shortDay(day)}</p>
+    ${real ? `<p class="note top-note">Эта сделка уже закрыта на Binance: ${money(S.profit(real))}. Осталось ответить, было ли по плану.</p>` : ''}
     <form class="season-form card" novalidate>
-      ${chips('res', 'Результат', [['plus', 'Плюс'], ['minus', 'Минус'], ['zero', 'В ноль']], '')}
-      <label class="field" data-sum><span>Сумма с учётом комиссии, $</span><input name="sum" inputmode="decimal" maxlength="14" autocomplete="off" placeholder="Можно пропустить"></label>
+      ${chips('res', 'Результат', [['plus', 'Плюс'], ['minus', 'Минус'], ['zero', 'В ноль']], real?.res || '')}
+      <label class="field" data-sum${real?.res === 'zero' ? ' hidden' : ''}><span>Сумма с учётом комиссии, $</span><input name="sum" inputmode="decimal" maxlength="14" autocomplete="off" placeholder="Можно пропустить" value="${real ? String(cents(real.sum)).replace('.', ',') : ''}"></label>
       ${chips('ok', 'Следовал плану?', [[1, 'Да'], [0, 'Нет']], '')}
       <div data-err hidden>${chips('err', 'Что пошло не так', Object.entries(S.ERRORS), '')}</div>
       <p class="hint">Честное «нет» очков не отнимает.</p>
@@ -2006,11 +2012,15 @@ function renderRules(s) {
 
 /* Отчёт */
 function renderReport(s) {
-  const r = S.report(s.closed);
+  const imported = allTrades().filter((t) => t.bin && !t.plan && t.day >= s.start && t.day <= s.end);
+  const closed = [...s.closed, ...imported.filter((t) => t.filled)].sort((a, b) => a.cd.localeCompare(b.cd) || a.at - b.at);
+  const waiting = imported.filter((t) => !t.filled).length;
+  const r = S.report(closed);
   const row = (text, g) => ({ text: `${text}: ${g.count}`, value: money(g.money), color: moneyColor(g.money) });
   app.innerHTML = `
     ${backButton('Сезон')}
     <h1 tabindex="-1">Отчёт за сезон</h1>
+    ${waiting ? `<p class="note top-note">Не учтены: ${tradesWord(waiting)} с Binance. Допиши в дневнике, почему вошёл, и они появятся здесь.</p>` : ''}
     ${!r.all.count ? '<p class="status">Пока нет закрытых сделок. Запиши план, а после сделки отметь результат, и здесь появится сравнение.</p>' : `
       <div class="report">
         ${tableBlock({
@@ -2025,11 +2035,11 @@ function renderReport(s) {
           caption: 'Если в сделке несколько нарушений, она учтена в каждой строке.',
         }) : ''}
       </div>
-      ${hasPass(s.n) ? insightsHtml(s.closed) : passTeaser('Подробный разбор', 'Самая дорогая ошибка, слабые часы, дни и монеты, средний плюс против среднего минуса.')}
+      ${hasPass(s.n) ? insightsHtml(closed) : passTeaser('Подробный разбор', 'Самая дорогая ошибка, слабые часы, дни и монеты, средний плюс против среднего минуса.')}
       <section class="season-block">
         <h2>Закрытые сделки</h2>
         <ol class="lessons card">
-          ${[...s.closed].reverse().map((t) => `<li><button class="lesson trade" data-remove="${esc(t.id)}" data-day="${t.day}">
+          ${[...closed].reverse().map((t) => `<li><button class="lesson trade" ${t.bin ? 'data-imported' : 'data-remove'}="${esc(t.id)}" data-day="${t.day}">
             <span><span class="lesson-title">${esc(tradeName(t))}</span>
             <span class="lesson-meta">${shortDay(t.day)}, ${S.byPlan(t) ? 'по плану' : 'не по плану'}</span></span>
             <span class="${tone(moneyColor(S.profit(t)))} trade-sum">${t.sum === null ? (t.res === 'plus' ? 'плюс' : 'минус') : money(S.profit(t))}</span>
@@ -2040,6 +2050,7 @@ function renderReport(s) {
     <p class="disclaimer">${esc(course.disclaimer)}</p>`;
   bindBack();
   bindTeaser();
+  app.querySelectorAll('[data-imported]').forEach((btn) => { btn.onclick = () => go({ view: 'b-trade', id: btn.dataset.imported }, { push: true }); });
   app.querySelectorAll('[data-remove]').forEach((btn) => {
     btn.onclick = async () => {
       if (!(await ask('Удалить запись о сделке? Очки и отчёт пересчитаются.'))) return;
@@ -2082,7 +2093,20 @@ const JOURNAL_PAGE = 40; // сделок на экране, остальные �
 let journalPeriod = 'all';
 let journalShown = JOURNAL_PAGE;
 
-const allTrades = () => S.tradesOf(seasonStore.days);
+// Свои записи и сделки с Binance. План и его сделка на бирже показаны один раз.
+const allTrades = () => {
+  const plans = S.tradesOf(seasonStore.days);
+  const links = binLinks(plans);
+  const answered = new Set(plans.filter((t) => t.res && links.has(t.id)).map((t) => links.get(t.id).id));
+  const planOf = new Map(plans.filter((t) => !t.res && links.has(t.id)).map((t) => [links.get(t.id).id, t]));
+  return [
+    ...plans.filter((t) => t.res || !links.has(t.id)).map((t) => {
+      const real = links.get(t.id);
+      return real ? { ...t, cd: S.dayKey(new Date(real.end)), sum: t.sum ?? Math.abs(real.sum) } : t;
+    }),
+    ...Object.values(bin.trades).filter((t) => !answered.has(t.id)).map((t) => binTrade(t, planOf.get(t.id))),
+  ];
+};
 const tradesWord = (n) => `${n} ${plural(n, 'сделка', 'сделки', 'сделок')}`;
 const journalNote = () => {
   const n = allTrades().length;
@@ -2174,9 +2198,13 @@ function bindLine(line) {
   };
 }
 
-const tradeRow = (t) => `<li><button class="lesson trade" data-open-trade="${esc(t.id)}" data-day="${t.day}">
+const tradeMeta = (t) => {
+  if (t.bin && !t.filled) return `<span class="tone c-gold">${t.plan ? 'Ответь: было по плану?' : 'Дополни: почему вошёл'}</span>`;
+  return S.REASONS[t.why] + (t.res ? (S.byPlan(t) ? ', по плану' : ', не по плану') : `, риск ${num(t.risk)}%`);
+};
+const tradeRow = (t) => `<li><button class="lesson trade" data-open-trade="${esc(t.id)}" data-day="${t.day}"${t.bin ? ' data-bin' : ''}>
   <span><span class="lesson-title">${esc(tradeName(t))}</span>
-  <span class="lesson-meta">${S.REASONS[t.why]}${t.res ? (S.byPlan(t) ? ', по плану' : ', не по плану') : `, риск ${num(t.risk)}%`}</span>
+  <span class="lesson-meta">${tradeMeta(t)}</span>
   ${t.note ? `<span class="lesson-meta trade-note">${esc(t.note)}</span>` : ''}</span>
   <span class="${t.res ? tone(moneyColor(t.sum === null ? (t.res === 'plus' ? 1 : -1) : S.profit(t))) : 'trade-action'} trade-sum">${!t.res ? 'Открыта' : t.res === 'zero' ? '$0' : t.sum === null ? (t.res === 'plus' ? 'плюс' : 'минус') : money(S.profit(t))}</span>
 </button></li>`;
@@ -2187,6 +2215,7 @@ function renderJournal() {
   const closed = closedIn(journalPeriod).sort((a, b) => b.cd.localeCompare(a.cd) || b.at - a.at);
   const open = allTrades().filter((t) => !t.res).reverse();
   const j = S.journal(closed);
+  const toFill = closed.filter((t) => t.bin && !t.filled).length;
   const shown = closed.slice(0, journalShown);
   const byDay = Map.groupBy ? Map.groupBy(shown, (t) => t.cd) : shown.reduce((map, t) => map.set(t.cd, [...(map.get(t.cd) || []), t]), new Map());
   const dayName = (day) => (day === S.dayKey() ? 'Сегодня' : day === S.addDays(S.dayKey(), -1) ? 'Вчера' : `${shortDay(day)}${day.slice(0, 4) === S.dayKey().slice(0, 4) ? '' : `.${day.slice(0, 4)}`}`);
@@ -2211,9 +2240,11 @@ function renderJournal() {
         ${stat('Лучшая', moneyOr(j.best), moneyColor(j.best || 0))}
         ${stat('Худшая', moneyOr(j.worst), moneyColor(j.worst || 0))}
       </dl>` : ''}
+      ${toFill ? `<p class="hint">Ждут твоего ответа: ${tradesWord(toFill)} с Binance. Без причины входа они не попадут в отчёт.</p>` : ''}
       ${j.unknown ? `<p class="hint">Без суммы: ${tradesWord(j.unknown)}, в деньгах они не учтены. Открой сделку и допиши сумму.</p>` : ''}
     </section>` : '<p class="note top-note">Записывай план перед входом, а потом результат. Здесь появятся все сделки, общий итог, средний плюс и средний минус.</p>'}
 
+    ${binanceCard()}
     ${s && !s.finished ? '<button class="btn journal-new" data-view="s-plan">Записать сделку</button>' : '<button class="btn journal-new" data-to-season>Открыть сезон, чтобы записывать сделки</button>'}
 
     ${open.length ? `<section class="season-block"><h2>Открытые <span class="today-points">${open.length}</span></h2><ol class="lessons card">${open.map(tradeRow).join('')}</ol></section>` : ''}
@@ -2223,9 +2254,10 @@ function renderJournal() {
       ${closed.length > shown.length ? `<button class="btn btn-soft journal-more" data-more>Показать ещё, осталось ${closed.length - shown.length}</button>` : ''}
     </section>` : ''}
     ${s ? '<button class="btn btn-soft season-report" data-view="s-report">Отчёт: сделки по плану и без</button>' : ''}
-    <p class="disclaimer">Дневник хранится на твоём устройстве и в твоём облаке Telegram. На наш сервер сделки не попадают.</p>`;
+    <p class="disclaimer">Дневник хранится на твоём устройстве и в твоём облаке Telegram. На наш сервер сделки не попадают${bin.keys ? ': запросы к Binance идут прямо с этого устройства' : ''}.</p>`;
 
   bindHeader();
+  bindBinanceCard();
   bindLine(j.line);
   const again = () => {
     const { scrollY } = window;
@@ -2244,7 +2276,10 @@ function renderJournal() {
   app.querySelectorAll('[data-open-trade]').forEach((btn) => {
     btn.onclick = () => {
       history.replaceState({ ...history.state, scroll: window.scrollY }, '');
-      go({ view: 's-trade', id: btn.dataset.openTrade, day: btn.dataset.day });
+      const { openTrade: id, day } = btn.dataset;
+      const plan = allTrades().find((t) => t.bin && t.id === id)?.plan;
+      if (plan) go({ view: 's-close', ...plan });
+      else go(id.includes('-') ? { view: 'b-trade', id } : { view: 's-trade', id, day });
     };
   });
   const more = app.querySelector('[data-more]');
@@ -2341,6 +2376,351 @@ async function loadOldDays() {
     oldDays = '';
     console.warn('Прошлые сделки из облака не загрузились:', error.message);
   }
+}
+
+/* ---------- Импорт с Binance ----------
+   Ключ хранится только на этом устройстве: в защищённом хранилище Telegram, а где его нет — в localStorage.
+   Загруженные сделки лежат на устройстве и в облаке Telegram (ключи bin_ДЕНЬ). Очков сезона они не дают:
+   иначе топ зависел бы от количества сделок. */
+
+const BIN_KEY = 'trading-course:binance';
+const BIN_SECRET = 'trading-course:binance-key';
+const BIN_PAUSE = 3 * 60 * 1000; // сами загружаем не чаще
+const bin = { trades: {}, state: null, keys: null, busy: false, error: '', skipped: 0 };
+const BIN_ERRORS = {
+  net: 'Нет связи с Binance. Проверь интернет. Если он работает, Binance может быть закрыт в твоей сети или стране.',
+  key: 'Binance не принял ключ. Проверь, что скопировал его целиком и что ключ не удалён.',
+  wait: 'Binance просит подождать. Попробуй через несколько минут.',
+  region: 'Binance не отвечает из твоей страны или сети.',
+  busy: 'Сделки меняются прямо сейчас. Попробуй через минуту.',
+  other: 'Binance ответил ошибкой. Попробуй позже.',
+};
+
+try {
+  const saved = parse(localStorage.getItem(BIN_KEY));
+  for (const [id, raw] of Object.entries(saved?.trades || {})) {
+    const trade = B.unpack(id, raw);
+    if (trade) bin.trades[id] = trade;
+  }
+  if (saved?.state?.from > 0 && saved.state.open) bin.state = saved.state;
+} catch {
+  // Хранилище недоступно: сделки загрузятся заново.
+}
+function saveBin() {
+  try {
+    localStorage.setItem(BIN_KEY, JSON.stringify({ trades: Object.fromEntries(Object.values(bin.trades).map((t) => [t.id, B.pack(t)])), state: bin.state }));
+  } catch {
+    // См. чтение выше.
+  }
+}
+
+const binLinks = (plans) => B.match(plans, Object.values(bin.trades));
+// Сделка с биржи в том же виде, что и записанная вручную.
+function binTrade(t, plan) {
+  const res = Math.abs(t.sum) < 0.005 ? 'zero' : t.sum > 0 ? 'plus' : 'minus';
+  return {
+    k: 't', bin: true, id: t.id, sym: t.sym, side: t.side, open: t.open, at: t.end, late: 0, v: [],
+    day: S.dayKey(new Date(t.open)), cd: S.dayKey(new Date(t.end)), res, sum: res === 'zero' ? 0 : Math.abs(t.sum),
+    filled: Boolean(t.at), why: Object.hasOwn(S.REASONS, t.why) ? t.why : 'other', ok: t.ok || 0,
+    err: Object.hasOwn(S.ERRORS, t.err) ? t.err : 'other', note: t.note || '', plan: plan && { id: plan.id, day: plan.day },
+  };
+}
+
+/* Ключ */
+const secureStore = () => (supports('9.0') ? tg.SecureStorage : null);
+const secureCall = (method, ...args) => new Promise((resolve, reject) => {
+  const timer = setTimeout(() => reject(new Error('timeout')), 4000);
+  secureStore()[method](...args, (error, value) => {
+    clearTimeout(timer);
+    if (error) reject(new Error(error));
+    else resolve(value);
+  });
+});
+const goodKeys = (k) => (/^[A-Za-z0-9]{20,128}$/.test(k?.key || '') && /^[A-Za-z0-9]{20,128}$/.test(k?.secret || '') ? { key: k.key, secret: k.secret } : null);
+async function readKeys() {
+  try {
+    const local = goodKeys(parse(localStorage.getItem(BIN_SECRET)));
+    if (local) return local;
+  } catch {
+    // Хранилище недоступно.
+  }
+  return secureStore() ? goodKeys(parse(await secureCall('getItem', 'binance').catch(() => null))) : null;
+}
+async function writeKeys(keys) {
+  const text = JSON.stringify(keys);
+  if (secureStore() && await secureCall('setItem', 'binance', text).then(() => true, () => false)) return;
+  try {
+    localStorage.setItem(BIN_SECRET, text);
+  } catch {
+    // Ключ проживёт до закрытия приложения.
+  }
+}
+async function removeKeys() {
+  try {
+    localStorage.removeItem(BIN_SECRET);
+  } catch {
+    // См. выше.
+  }
+  if (secureStore()) await secureCall('removeItem', 'binance').catch(() => {});
+}
+
+/* Облако: по очереди, каждый раз сначала читаем день и объединяем */
+let binCloud = Promise.resolve();
+function syncBinCloud(days) {
+  binCloud = binCloud.then(() => mergeBinCloud(days)).catch((error) => console.warn('Сделки с Binance остались только на устройстве:', error.message));
+  return binCloud;
+}
+async function mergeBinCloud(days) {
+  if (!supports('6.9') || !tg.CloudStorage) return;
+  const keys = days || [...new Set([...(await cloudCall('getKeys')).filter((key) => /^bin_\d{4}-\d{2}-\d{2}$/.test(key)), ...Object.values(bin.trades).map(B.cloudKey)])];
+  let changed = false;
+  // Историю могли удалить на другом устройстве.
+  for (const t of Object.values(bin.trades)) {
+    if (t.end > seasonStore.meta.resetAt) continue;
+    delete bin.trades[t.id];
+    changed = true;
+  }
+  for (let i = 0; i < keys.length; i += 60) {
+    const chunk = keys.slice(i, i + 60);
+    const cloud = await cloudCall('getItems', chunk);
+    const { resetAt } = seasonStore.meta;
+    for (const key of chunk) {
+      for (const [id, raw] of Object.entries(parse(cloud[key]) || {})) {
+        const trade = B.unpack(id, raw);
+        if (!trade || trade.end <= resetAt) continue;
+        const next = B.newer(bin.trades[id], trade);
+        if (next !== bin.trades[id]) {
+          changed = changed || !sameJson(next, bin.trades[id]);
+          bin.trades[id] = next;
+        }
+      }
+      const day = B.packDay(Object.values(bin.trades).filter((t) => B.cloudKey(t) === key));
+      if (sameJson(day, parse(cloud[key]) || {})) continue;
+      if (Object.keys(day).length) await cloudCall('setItem', key, JSON.stringify(day));
+      else await cloudCall('removeItem', key);
+    }
+  }
+  if (changed) {
+    saveBin();
+    refreshRoot();
+  }
+}
+
+/* Загрузка */
+async function syncBinance({ manual = false } = {}) {
+  if (bin.busy || !bin.keys || !hasPass(currentSeason())) return;
+  if (!manual && Date.now() - (bin.state?.at || 0) < BIN_PAUSE) return;
+  const { keys } = bin;
+  const { resetAt } = seasonStore.meta;
+  bin.busy = true;
+  bin.error = '';
+  showBin();
+  try {
+    const { trades, state, skipped } = await B.load(B.connect(keys), bin.state, resetAt);
+    // Пока загружали, ключ могли отключить, а записи удалить.
+    if (bin.keys !== keys || seasonStore.meta.resetAt !== resetAt) return;
+    const touched = new Set();
+    for (const t of trades) {
+      const old = bin.trades[t.id];
+      const next = B.cleanTrade(t.id, old ? { ...old, ...t, at: old.at } : t);
+      if (!next || sameJson(next, old)) continue;
+      bin.trades[t.id] = next;
+      touched.add(B.cloudKey(next));
+    }
+    bin.state = state;
+    bin.skipped = skipped;
+    saveBin();
+    if (touched.size) syncBinCloud([...touched]);
+  } catch (error) {
+    bin.error = BIN_ERRORS[error.kind] || BIN_ERRORS.other;
+    console.warn('Binance:', error.kind || error.name, error.code || '');
+  } finally {
+    bin.busy = false;
+    showBin();
+  }
+}
+async function startBinance() {
+  syncBinCloud();
+  bin.keys = bin.keys || await readKeys();
+  if (bin.keys) {
+    showBin();
+    syncBinance();
+  }
+}
+// Перерисовываем экраны, где видно импорт. Форму сделки не трогаем.
+function showBin() {
+  if (!lessons.length) return;
+  const { view, tab } = history.state || {};
+  const { scrollY } = window;
+  if (view === 'binance' && bin.keys) renderBinance();
+  else if (!view && (tab === 'journal' || (!tab && seasonNow()) || tab === 'season')) refreshRoot();
+  else return;
+  window.scrollTo(0, scrollY);
+}
+function forgetBinance() {
+  bin.trades = {};
+  bin.state = null;
+  saveBin();
+  syncBinCloud();
+}
+
+const binStatus = () => {
+  if (bin.busy) return 'Загружаю сделки…';
+  if (bin.error) return bin.error;
+  if (!hasPass(currentSeason())) return 'Загрузка остановлена: нужен пропуск этого сезона. Прошлые сделки остались в дневнике.';
+  if (!bin.state?.at) return 'Сделок пока не загружали.';
+  const at = new Date(bin.state.at);
+  return `Обновлено ${S.dayKey(at) === S.dayKey() ? 'сегодня' : shortDay(S.dayKey(at))} в ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
+};
+const binanceCard = () => {
+  if (!hasPass(currentSeason()) && !bin.keys) return passTeaser('Сделки из Binance', 'Загружаются в дневник сами. Останется дописать, почему вошёл.');
+  return `
+    <button class="near my-rank journal-card card c-gold" data-binance>
+      ${icon('journal', 'gold')}
+      <span>
+        <span class="near-label">${bin.keys ? 'Binance подключён' : 'Премиум'}</span>
+        <span class="lesson-title">${bin.keys ? 'Сделки загружаются сами' : 'Подключить Binance'}</span>
+        <span class="hint" aria-live="polite">${bin.keys ? binStatus() : 'Фьючерсные сделки появятся в дневнике сами'}</span>
+      </span>
+    </button>`;
+};
+function bindBinanceCard() {
+  bindTeaser();
+  const card = app.querySelector('[data-binance]');
+  if (card) card.onclick = () => go({ view: 'binance' });
+}
+
+function renderBinance() {
+  const count = Object.keys(bin.trades).length;
+  const allowed = hasPass(currentSeason());
+  app.innerHTML = `
+    ${backButton('Дневник')}
+    <h1 tabindex="-1">Binance</h1>
+    ${bin.keys ? `
+      <p class="lead">Сделки загружаются, когда ты открываешь приложение.</p>
+      <section class="card season-form">
+        <p aria-live="polite" class="${bin.error ? 'tone c-red' : ''}">${binStatus()}</p>
+        <p class="hint">В дневнике ${tradesWord(count)} с Binance.${bin.skipped ? ' Контракты не в USDT и USDC не загружаются.' : ''}</p>
+        ${allowed ? `<button class="btn" data-load${bin.busy ? ' disabled' : ''}>${bin.busy ? 'Загружаю…' : 'Обновить сейчас'}</button>` : '<button class="btn btn-gold" data-pass>Открыть пропуск</button>'}
+        <button class="btn btn-soft" data-off>Отключить</button>
+      </section>
+      <ul class="points card">
+        <li class="c-green">Сделка появляется, когда позиция закрыта полностью. Сумма уже с комиссией и фандингом.</li>
+        <li class="c-blue">Если записать план до входа, сделка с биржи сама к нему привяжется.</li>
+        <li class="c-gold">Очков за загруженные сделки нет: в сезоне считается дисциплина, а не количество сделок.</li>
+      </ul>` : !allowed ? passTeaser('Сделки из Binance', 'Загружаются в дневник сами. Останется дописать, почему вошёл.') : `
+      <p class="lead">Закрытые сделки с фьючерсов будут появляться в дневнике сами. Для этого нужен ключ, который умеет только читать.</p>
+      <ol class="card bin-steps">
+        <li>На сайте или в приложении Binance открой профиль и найди <b>«Управление API»</b>.</li>
+        <li>Создай ключ, который <b>генерирует система</b>.</li>
+        <li>В правах оставь только <b>«Чтение»</b>. Торговлю, фьючерсы и вывод <b>не включай</b>.</li>
+        <li>Скопируй оба ключа сюда. Секретный Binance показывает один раз.</li>
+      </ol>
+      <p class="hint report-hint">Названия в Binance могут немного отличаться. Счёт фьючерсов нужно открыть до создания ключа.</p>
+      <p class="note limit-note c-red"><b>Никому не отправляй ключи.</b> Ни в чат, ни в поддержку. Мы их никогда не просим: вводи только на этом экране.</p>
+      <form class="season-form card" novalidate>
+        <label class="field"><span>API Key</span><input name="key" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="140"></label>
+        <label class="field"><span>Secret Key</span><input name="secret" type="password" autocomplete="off" maxlength="140"></label>
+        <button class="btn">Подключить</button>
+        <p class="form-error" role="alert"></p>
+        <p class="hint">Ключи остаются на этом устройстве. На наш сервер и в облако они не попадают.</p>
+      </form>`}`;
+  bindBack();
+  bindTeaser();
+  const click = (selector, action) => {
+    const button = app.querySelector(selector);
+    if (button) button.onclick = action;
+  };
+  click('[data-pass]', () => go({ view: 'pass' }, { push: true }));
+  click('[data-load]', () => syncBinance({ manual: true }));
+  click('[data-off]', async () => {
+    if (!(await ask('Отключить Binance? Ключ удалится с этого устройства, загруженные сделки останутся. Сам ключ потом удали в Binance.'))) return;
+    bin.keys = null;
+    bin.state = null;
+    bin.error = '';
+    saveBin();
+    await removeKeys();
+    render();
+  });
+  const form = app.querySelector('form');
+  if (!form) return;
+  const error = form.querySelector('.form-error');
+  const button = form.querySelector('.btn');
+  form.oninput = () => { error.textContent = ''; };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (button.disabled) return;
+    const keys = goodKeys({ key: form.elements.key.value.trim(), secret: form.elements.secret.value.trim() });
+    if (!keys) {
+      error.textContent = 'Скопируй оба ключа целиком: в них только латинские буквы и цифры.';
+      return;
+    }
+    button.disabled = true;
+    button.textContent = 'Проверяю…';
+    try {
+      const api = B.connect(keys);
+      await api.signed('/fapi/v3/positionRisk');
+      if (await B.canTrade(api)) {
+        error.textContent = 'Этот ключ умеет торговать, поэтому я его не сохранил. Удали его в Binance и создай новый, только с правом «Чтение».';
+        return;
+      }
+      await writeKeys(keys);
+      bin.keys = keys;
+      bin.state = null;
+      haptic('success');
+      if (form.isConnected) render();
+      syncBinance({ manual: true });
+    } catch (problem) {
+      error.textContent = BIN_ERRORS[problem.kind] || BIN_ERRORS.other;
+    } finally {
+      button.disabled = false;
+      button.textContent = 'Подключить';
+    }
+  };
+}
+
+/* Сделка с биржи: цифры не меняются, человек дописывает причину и честный ответ. */
+function renderBinTrade(raw) {
+  const t = binTrade(raw);
+  const row = (text, value) => `<div class="row"><span>${text}</span><span>${value}</span></div>`;
+  const time = (ms) => `${shortDay(S.dayKey(new Date(ms)))} в ${new Date(ms).toTimeString().slice(0, 5)}`;
+  app.innerHTML = `
+    ${backButton('Назад')}
+    <h1 tabindex="-1">${esc(tradeName(t))}</h1>
+    <p class="journal-sum ${tone(moneyColor(S.profit(t)))}">${money(S.profit(t))}</p>
+    <div class="visual card"><div class="rows">
+      ${row('Открыта', time(raw.open))}
+      ${row('Закрыта', time(raw.end))}
+      ${row('Откуда', 'Binance')}
+    </div></div>
+    <form class="season-form card" novalidate>
+      ${chips('why', 'Почему вошёл', Object.entries(S.REASONS), t.filled ? t.why : '')}
+      ${chips('ok', 'Следовал плану?', [[1, 'Да'], [0, 'Нет']], t.filled ? t.ok : '')}
+      <div data-err${t.filled && !t.ok ? '' : ' hidden'}>${chips('err', 'Что пошло не так', Object.entries(S.ERRORS), t.filled && !t.ok ? t.err : '')}</div>
+      ${noteField(t.note, 'Что сработало, что нет, что сделаешь иначе')}
+      <button class="btn">Сохранить</button>
+      <p class="form-error" role="alert"></p>
+    </form>`;
+  bindBack();
+  const form = app.querySelector('form');
+  form.oninput = () => {
+    form.querySelector('.form-error').textContent = '';
+    form.querySelector('[data-err]').hidden = new FormData(form).get('ok') !== '0';
+  };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const data = new FormData(form);
+    const [why, ok, err, note] = ['why', 'ok', 'err', 'note'].map((name) => data.get(name));
+    const error = !why ? 'Выбери, почему вошёл.' : !ok ? 'Отметь, следовал ли плану.' : ok === '0' && !err ? 'Выбери, что пошло не так.' : '';
+    form.querySelector('.form-error').textContent = error;
+    if (error) return;
+    const now = bin.trades[raw.id] || raw;
+    bin.trades[raw.id] = B.cleanTrade(raw.id, { ...now, at: Math.max(Date.now(), now.at + 1), why, ok: ok === '1', err, note });
+    saveBin();
+    syncBinCloud([B.cloudKey(raw)]);
+    haptic('success');
+    goBack();
+  };
 }
 
 /* ---------- Сервер: топ сезона и напоминания ----------
@@ -2772,6 +3152,7 @@ function collectionHtml() {
 
 /* Экран пропуска */
 const PERKS = [
+  ['journal', 'green', 'Сделки из Binance', 'Фьючерсы загружаются в дневник сами, когда открываешь приложение'],
   ['review', 'violet', 'Подробный разбор', 'Самая дорогая ошибка, слабые часы, дни и монеты'],
   ['top', 'gold', 'Вторая дорожка наград', 'Три рамки, два фона и звезда рядом с именем в топе'],
   ['calendar', 'green', 'Отчёт за неделю', 'Бот присылает его в воскресенье вечером'],
@@ -2839,7 +3220,7 @@ function renderPass() {
 function buyHtml({ cal, n, own, left }) {
   if (own) return '';
   const { state } = server;
-  const trial = cal.n ? '' : '<p class="note top-note">До 1 января подробный разбор и премиум-кейсы открыты всем бесплатно.</p>';
+  const trial = cal.n ? '' : '<p class="note top-note">До 1 января импорт из Binance, подробный разбор и премиум-кейсы открыты всем бесплатно.</p>';
   if (!tg?.initData) return `${trial}<p class="note top-note">Купить пропуск можно внутри Telegram.</p>`;
   if (!state) return `${trial}<p class="status">${server.error ? 'Нет связи с сервером. Попробуй позже.' : 'Загружаем…'}</p>`;
   if (!state.price) return `${trial}<p class="note top-note">Продажа ещё не началась. Пока можно посмотреть награды.</p>`;
@@ -3251,6 +3632,7 @@ const PATTERN_VIEWS = ['card', 'test', 'result'];
 const viewSection = (view) => {
   if (PATTERN_VIEWS.includes(view)) return 'patterns';
   if (view === 'case' || view === 'extra') return 'trainer';
+  if (view === 'binance' || view === 'b-trade') return 'journal';
   return !view || view === 'profile' || view === 'pass' || view.startsWith('s-') ? 'season' : 'course';
 };
 
@@ -3302,6 +3684,10 @@ function render() {
     renderProfile();
   } else if (view === 'pass') {
     renderPass();
+  } else if (view === 'binance') {
+    renderBinance();
+  } else if (view === 'b-trade') {
+    (bin.trades[id] ? () => renderBinTrade(bin.trades[id]) : renderRoot)();
   } else if (view === 'extra') {
     (extraScreen(state) || renderRoot)();
   } else if (PATTERN_VIEWS.includes(view)) {
@@ -3376,12 +3762,17 @@ function connectTelegram() {
     tg.ready();
     tg.expand();
     showUser();
-    callServer('state').then(pushDay);
+    callServer('state').then(() => {
+      pushDay();
+      startBinance();
+    });
     syncBackButton();
     syncCloud();
     // Вернулись в приложение: за это время могли пройти урок на другом устройстве.
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) syncCloud();
+      if (document.hidden) return;
+      syncCloud();
+      syncBinance();
     });
   };
   document.head.append(script);

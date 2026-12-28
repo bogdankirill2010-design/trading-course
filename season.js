@@ -414,6 +414,7 @@ export const ENOUGH = 3; // с меньшим числом сделок выво
 
 // Час входа: время записи зашито в номер сделки, поле at при закрытии меняется.
 function hourOf(t) {
+  if (t.open) return new Date(t.open).getHours(); // сделка с биржи: время входа известно точно
   const time = new Date(parseInt(t.id.slice(1, -4), 36));
   return Number.isFinite(time.getTime()) && dayKey(time) === t.day ? time.getHours() : null;
 }

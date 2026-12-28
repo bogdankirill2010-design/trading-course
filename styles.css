@@ -549,6 +549,12 @@ h1 + .journal-sum { margin: 6px 0 16px; }
 .line-tip[hidden], .line-hair[hidden] { display: none; }
 .line-ends { display: flex; justify-content: space-between; margin-top: 6px; font-size: 13px; }
 
+/* Импорт с Binance */
+.bin-steps { display: grid; gap: 12px; margin: 16px 0 0; padding: 16px 16px 16px 38px; line-height: 1.45; }
+.bin-steps li::marker { color: var(--gold); font-weight: 700; }
+.season-form + .points { margin-top: 14px; }
+.journal-total + .my-rank, .top-note + .my-rank { margin-top: 14px; }
+
 /* Премиум-пропуск */
 .nowrap { white-space: nowrap; }
 .season-block > h2 { display: flow-root; }
