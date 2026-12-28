@@ -469,10 +469,11 @@ html:has(.menu[open]) { overflow: hidden; }
 .season-badge { display: block; flex: none; width: 58px; height: 61px; }
 .backdrop { position: absolute; inset: 0; width: 100%; height: 100%; }
 .has-backdrop, .prize:not(.small) { --text: #f7f5f0; --hint: #d3cec4; --fill: rgb(255 255 255 / .18); --border: rgb(255 255 255 / .18); --gold: #ffd166; position: relative; overflow: hidden; color: var(--text); }
-.cover.has-backdrop { padding-top: 58px; }
+.cover.has-frame { padding-top: 58px; }
+.cover.has-frame .avatar { box-shadow: none; }
 .has-backdrop > :not(.backdrop) { position: relative; }
 .has-backdrop > :not(.backdrop):not(.cover-face) { text-shadow: 0 1px 6px rgb(0 0 0 / .7); }
-.has-backdrop .cover-face { margin-bottom: 34px; }
+.has-frame .cover-face { margin-bottom: 34px; }
 .cover .has-backdrop .avatar, .has-backdrop .avatar { box-shadow: none; }
 .cup-line { font-weight: 700; }
 .join { display: grid; gap: 10px; margin-top: 18px; padding: 18px 16px; border-color: color-mix(in srgb, var(--gold) 45%, transparent); background: linear-gradient(150deg, color-mix(in srgb, var(--gold) 18%, var(--card)), var(--card) 65%); color: var(--body); }
@@ -508,6 +509,34 @@ html:has(.menu[open]) { overflow: hidden; }
 .reminder { margin-top: 0; }
 .remind-hint { margin-top: 12px; }
 .award-medal .season-badge { width: 172px; height: 180px; }
+
+/* Премиум-пропуск */
+.nowrap { white-space: nowrap; }
+.season-block > h2 { display: flow-root; }
+.pass-star { color: var(--gold); }
+.pass-card .season-badge { margin: 0 auto; }
+.pass-hero p { font-weight: 600; }
+.perks { margin-bottom: 14px; }
+.perks .hint { display: block; font-size: 14px; }
+.buy { display: grid; gap: 12px; margin-top: 14px; padding: 16px; border-color: color-mix(in srgb, var(--gold) 45%, transparent); background: linear-gradient(150deg, color-mix(in srgb, var(--gold) 18%, var(--card)), var(--card) 65%); }
+.buy .check { padding: 0; border: 0; }
+.buy summary { color: var(--gold); font-weight: 600; cursor: pointer; }
+.buy ul { display: grid; gap: 8px; margin-top: 10px; padding-left: 20px; color: var(--body); font-size: 15px; }
+.track { display: grid; grid-template-columns: minmax(0, 1fr) 34px minmax(0, 1fr); align-items: center; gap: 18px 6px; padding: 16px 10px; }
+.track-head { color: var(--c, var(--hint)); font-size: 14px; font-weight: 700; text-align: center; }
+.track-step { position: relative; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--fill); font-size: 14px; font-weight: 800; }
+.track-step.is-got { background: #ffc94d; color: #2b1d00; }
+.loot { display: grid; justify-items: center; gap: 6px; font-size: 13.5px; font-weight: 600; line-height: 1.25; text-align: center; }
+.loot .hint { min-height: 1.25em; font-size: 12px; font-weight: 400; }
+.loot .framed, .rank-card .framed { margin: 16px 0 18px; }
+.loot .avatar, .rank-card .avatar { width: 52px; height: 52px; font-size: 22px; }
+.back-sample { position: relative; display: block; width: 92px; height: 74px; overflow: hidden; border-radius: 10px; }
+.rank-card .back-sample { width: 80px; height: 72px; margin: 6px 0; }
+.collection-more { margin-top: 12px; }
+.points { display: grid; gap: 10px; padding: 16px; list-style: none; color: var(--body); font-size: 15px; }
+.points li { position: relative; padding-left: 18px; }
+.points li::before { content: ""; position: absolute; top: .5em; left: 0; width: 9px; height: 9px; border-radius: 50%; background: var(--c); }
+.insights .report { margin-top: 14px; }
 
 /* Профиль */
 .level-badge { position: absolute; right: -1px; bottom: -1px; min-width: 19px; height: 19px; padding: 0 4px; border: 2px solid var(--bg); border-radius: 10px; background: var(--gold); color: var(--card); font-size: 11px; font-weight: 800; line-height: 15px; text-align: center; }
@@ -588,8 +617,11 @@ html:has(.menu[open]) { overflow: hidden; }
 @media (prefers-reduced-motion: no-preference) {
   .is-done .award-medal::before { animation: rays 24s linear infinite; }
   .frame-aura { animation: rays 60s linear infinite; transform-origin: 60px 60px; }
+  .ring-orbit { animation: rays 14s linear infinite; transform-origin: 60px 60px; }
+  .ring-glow { animation: glow 3.2s ease-in-out infinite; }
   .is-new .award-medal svg { animation: medal-in .7s cubic-bezier(.2, 1.4, .4, 1); }
 }
+@keyframes glow { 50% { opacity: .08; } }
 @keyframes rays { to { transform: rotate(1turn); } }
 @keyframes medal-in { from { opacity: 0; transform: scale(.3) rotate(-40deg); } }
 .past .hint { margin-top: 2px; }

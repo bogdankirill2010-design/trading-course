@@ -384,3 +384,78 @@ export function report(closed) {
     .sort((a, b) => a.money - b.money || b.count - a.count);
   return { all: group(closed), plan: group(closed.filter(byPlan)), off: group(offPlan), mistakes };
 }
+
+/* ---------- Награды за ступени и премиум-пропуск ----------
+   Дорожка у каждого сезона одна и та же, меняется только тема рисунков (rewards.js).
+   pass — предмет открывается с пропуском сезона. Пропуск не даёт очков и не влияет на топ.
+   level — вариант рисунка, его же хранит сервер: потом не меняй. */
+export const TRACK = [
+  { kind: 'pin', level: 4, step: 1, pass: true, title: 'Звезда пропуска' },
+  { kind: 'pin', level: 1, step: 5, pass: false, title: 'Бронзовый жетон' },
+  { kind: 'ring', level: 1, step: 5, pass: true, title: 'Лёгкая рамка' },
+  { kind: 'back', level: 1, step: 10, pass: true, title: 'Тихий фон' },
+  { kind: 'pin', level: 2, step: 15, pass: false, title: 'Серебряный жетон' },
+  { kind: 'ring', level: 2, step: 15, pass: true, title: 'Рамка с камнями' },
+  { kind: 'back', level: 2, step: 20, pass: true, title: 'Живой фон' },
+  { kind: 'pin', level: 3, step: 25, pass: false, title: 'Золотой жетон' },
+  { kind: 'ring', level: 3, step: 25, pass: true, title: 'Живая рамка' },
+];
+export const trackItem = (kind, level) => TRACK.find((t) => t.kind === kind && t.level === level);
+
+/* ---------- Подробный разбор ---------- */
+
+const HOURS = [['Ночь, 0–6', 0], ['Утро, 6–12', 6], ['День, 12–18', 12], ['Вечер, 18–24', 18]];
+const WEEK = ['Воскресенье', 'Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота'];
+export const ENOUGH = 3; // с меньшим числом сделок вывод о группе не делаем
+
+// Час входа: время записи зашито в номер сделки, поле at при закрытии меняется.
+function hourOf(t) {
+  const time = new Date(parseInt(t.id.slice(1, -4), 36));
+  return Number.isFinite(time.getTime()) && dayKey(time) === t.day ? time.getHours() : null;
+}
+
+export function insights(closed) {
+  const known = closed.filter((t) => t.res === 'zero' || t.sum !== null); // без суммы деньги не посчитать
+  const split = (nameOf, order) => {
+    const groups = new Map();
+    for (const t of known) {
+      const name = nameOf(t);
+      if (name === null) continue;
+      const g = groups.get(name) || { name, count: 0, wins: 0, money: 0 };
+      g.count += 1;
+      g.wins += flag(t.res === 'plus');
+      g.money += profit(t);
+      groups.set(name, g);
+    }
+    const list = [...groups.values()];
+    return order ? list.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name)) : list.sort((a, b) => a.money - b.money || b.count - a.count);
+  };
+  const average = (res) => {
+    const list = known.filter((t) => t.res === res);
+    return list.length ? list.reduce((sum, t) => sum + t.sum, 0) / list.length : null;
+  };
+  const parts = {
+    hours: split((t) => {
+      const hour = hourOf(t);
+      return hour === null ? null : HOURS.findLast(([, from]) => hour >= from)[0];
+    }, HOURS.map(([name]) => name)),
+    weekdays: split((t) => WEEK[new Date(utc(t.day)).getUTCDay()], [...WEEK.slice(1), WEEK[0]]),
+    coins: split((t) => t.sym || 'Без названия'),
+    reasons: split((t) => REASONS[t.why]),
+    sides: split((t) => (t.side === 'long' ? 'Лонги' : 'Шорты')),
+  };
+  const groups = Object.values(parts).flat().filter((g) => g.count >= ENOUGH && g.count < known.length);
+  const { off, plan, mistakes } = report(known);
+  return {
+    count: known.length,
+    unknown: closed.length - known.length,
+    plus: average('plus'),
+    minus: average('minus'),
+    plan,
+    off,
+    mistake: mistakes.find((m) => m.money < 0) || null,
+    weak: groups.filter((g) => g.money < 0).sort((a, b) => a.money - b.money).slice(0, 3),
+    strong: groups.filter((g) => g.money > 0).sort((a, b) => b.money - a.money).slice(0, 2),
+    ...parts,
+  };
+}

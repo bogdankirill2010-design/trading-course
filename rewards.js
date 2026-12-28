@@ -94,6 +94,63 @@ export function backdrop(season, place) {
   </svg>`;
 }
 
+/* ---------- Награды премиум-пропуска: рамки, фоны и жетоны без номера места ---------- */
+
+/* Рамка пропуска: level 1–3, чем дальше ступень, тем богаче. Размеры те же, что у frame. */
+export function ring(season, level) {
+  const theme = themeOf(season);
+  const [light, main, deep] = theme.colors;
+  const stroke = `url(#t-${theme.id})`;
+  const gem = (r) => `scale(${r})"><path d="M0-6L5 0 0 6-5 0z" fill="${main}" stroke="#fff" stroke-width="1"/><path d="M0-6L-5 0H0z" fill="#fff" opacity=".7"/>`;
+  const parts = {
+    1: `${around(6, 41, () => `scale(.55 .5)">${theme.piece}`)}
+      <circle cx="60" cy="60" r="40" fill="none" stroke="#0007" stroke-width="7"/><circle cx="60" cy="60" r="40" fill="none" stroke="${stroke}" stroke-width="5"/>`,
+    2: `${around(16, 42, (i) => `scale(.72 ${i % 2 ? 0.45 : 0.75})">${theme.piece}`)}
+      <circle cx="60" cy="60" r="41" fill="none" stroke="#0008" stroke-width="10"/><circle cx="60" cy="60" r="41" fill="none" stroke="${deep}" stroke-width="8"/>
+      <circle cx="60" cy="60" r="44" fill="none" stroke="${light}" stroke-width="1.4"/><circle cx="60" cy="60" r="38" fill="none" stroke="${light}" stroke-width="1.4"/>
+      ${around(8, 41, () => gem(0.72))}`,
+    3: `<circle class="ring-glow" cx="60" cy="60" r="50" fill="none" stroke="${theme.glow}" stroke-width="12" opacity=".28"/>
+      <g class="frame-aura">${around(20, 43, (i) => `scale(${i % 2 ? 0.75 : 1} ${i % 2 ? 0.55 : 1.05})">${theme.piece}`)}</g>
+      <circle cx="60" cy="60" r="41" fill="none" stroke="#0009" stroke-width="11"/><circle cx="60" cy="60" r="41" fill="none" stroke="${stroke}" stroke-width="9"/>
+      <circle cx="60" cy="60" r="41" fill="none" stroke="#fff" stroke-width="1.6" stroke-dasharray="3 7.7" opacity=".85"/>
+      <circle cx="60" cy="60" r="37" fill="none" stroke="${light}" stroke-width="1.6"/>
+      ${around(4, 41, () => gem(1.05))}
+      <g class="ring-orbit">${around(3, 54, () => `scale(.62)">${theme.flake}`)}</g>`,
+  };
+  return `<svg class="frame ring-${level}" viewBox="0 0 120 120" aria-hidden="true">${parts[level]}</svg>`;
+}
+
+/* Фон пропуска: 1 — небо со светилом, 2 — ещё и горы в цветах темы. */
+export function passBack(season, level) {
+  const theme = themeOf(season);
+  const [light, main, deep] = theme.colors;
+  const spot = (i, k) => Math.abs((Math.sin(i * 91.7 + k * 217.3) * 24634.6) % 1);
+  const flakes = Array.from({ length: level === 2 ? 22 : 12 }, (_, i) => `<g transform="translate(${(spot(i, 1) * 400).toFixed(0)} ${(spot(i, 2) * 300).toFixed(0)}) rotate(${(spot(i, 3) * 360).toFixed(0)}) scale(${(0.3 + spot(i, 4) * 0.7).toFixed(2)})" opacity="${(0.2 + spot(i, 5) * 0.5).toFixed(2)}">${theme.flake}</g>`).join('');
+  return `<svg class="backdrop" viewBox="0 0 400 300" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+    <rect width="400" height="300" fill="url(#t-${theme.id}-back)"/>
+    <circle cx="200" cy="96" r="130" fill="${theme.glow}" opacity=".1"/><circle cx="200" cy="96" r="88" fill="${theme.glow}" opacity=".13"/>
+    ${level === 2 ? `<path d="M0 215L55 160 95 200 150 130 205 205 255 150 310 210 355 165 400 205V300H0z" fill="${main}" opacity=".16"/>
+      <path d="M150 130l-17 22 12-4 8 8 7-7 9 5zM255 150l-15 17 11-3 6 7 7-6 7 4zM55 160l-14 14 10-2 6 6 8-7z" fill="${light}" opacity=".45"/>
+      <path d="M0 255L70 205 130 250 200 200 275 255 330 215 400 260V300H0z" fill="${deep}" opacity=".5"/>`
+    : `<path d="M0 262C80 225 130 285 210 252S340 232 400 258V300H0z" fill="${deep}" opacity=".34"/>`}
+    <g class="flakes">${flakes}</g>
+  </svg>`;
+}
+
+/* Жетон за ступень: 1–3 бронза, серебро, золото, 4 — звезда пропуска. */
+export function pin(season, level) {
+  const theme = themeOf(season);
+  const metal = { 1: 'bronze', 2: 'silver', 3: 'gold' }[level];
+  const star = Array.from({ length: 10 }, (_, i) => {
+    const [r, a] = [i % 2 ? 21 : 41, (Math.PI * i) / 5];
+    return `${(48 + r * Math.sin(a)).toFixed(1)},${(43 - r * Math.cos(a)).toFixed(1)}`;
+  }).join(' ');
+  return `<svg class="season-badge" viewBox="0 0 96 100" aria-hidden="true">${metal
+    ? `<path d="M48 2l35 20v41L48 83 13 63V22z" fill="url(#m-${metal})"/><path d="M48 10l28 16v33L48 75 20 59V26z" fill="url(#t-${theme.id}-back)"/><g transform="translate(48 41) scale(2.3)">${theme.flake}</g>`
+    : `<circle cx="48" cy="43" r="40" fill="${theme.glow}" opacity=".2"/><polygon points="${star}" fill="url(#t-${theme.id})" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><polygon points="${star}" fill="#fff" opacity=".22" transform="translate(48 43) scale(.55) translate(-48 -43)"/>`}
+    ${ribbon(season, theme.colors[2])}</svg>`;
+}
+
 export const REWARD_DEFS = `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>${THEMES.map((t) => `
   <linearGradient id="t-${t.id}" x1="0" y1="0" x2="0" y2="1">${t.colors.map((c, i) => `<stop offset="${i / 2}" stop-color="${c}"/>`).join('')}</linearGradient>
   <radialGradient id="t-${t.id}-back" cx=".5" cy=".25" r=".85">${t.back.map((c, i) => `<stop offset="${i / 2}" stop-color="${c}"/>`).join('')}</radialGradient>`).join('')}</defs></svg>`;
