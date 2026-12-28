@@ -3524,7 +3524,7 @@ function openAward(a, isNew = false) {
 
 // Открывает в Telegram выбор чата с готовым текстом и ссылкой на бота.
 function shareText(text) {
-  const url = `https://t.me/share/url?url=${encodeURIComponent(BOT_URL)}&text=${encodeURIComponent(text)}`;
+  const url = `https://t.me/share/url?url=${encodeURIComponent(`${BOT_URL}?start=friend`)}&text=${encodeURIComponent(text)}`;
   if (tg) tg.openTelegramLink(url);
   else window.open(url, '_blank', 'noopener');
 }
