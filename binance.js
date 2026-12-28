@@ -142,7 +142,7 @@ export function positions(fills, amount) {
   }
   return {
     closed: closed.filter((t) => !t.partial),
-    partial: closed.filter((t) => t.partial).length,
+    missed: closed.filter((t) => t.partial),
     open: current && !current.partial ? current : null,
     // Когда позиция была открыта: нужно, чтобы делить фандинг между лонгом и шортом одной монеты.
     spans: [...closed, ...(current ? [current] : [])].map((t) => [t.partial ? 0 : t.open, t.end ?? Infinity]),
@@ -152,7 +152,8 @@ export function positions(fills, amount) {
 const quoteOf = (symbol) => ['USDT', 'USDC'].find((q) => symbol.endsWith(q));
 export const coinOf = (symbol) => symbol.slice(0, -4).slice(0, 12);
 
-/* state — что запомнили в прошлый раз: { from, open: { 'BTCUSDT|BOTH': { id, open } } }.
+/* state — что запомнили в прошлый раз: { from, open: { 'BTCUSDT|BOTH': { id, open } }, missed: [{ symbol, end }] }.
+   missed — закрытые позиции, начала которых не видно. Среди них бывают и уже загруженные раньше.
    Возвращает новые сделки и state для следующего раза. */
 export async function load(api, state = null, resetAt = 0) {
   for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -170,7 +171,9 @@ async function amounts(api) {
 async function tryLoad(api, state, resetAt) {
   const now = await api.now();
   const before = await amounts(api);
-  const from = Math.max(state?.from ?? now - FIRST_DAYS * DAY, now - MAX_DAYS * DAY, resetAt);
+  // Пока нет списка пропущенных, один раз смотрим весь первый срок.
+  const since = Math.min(state?.from ?? now, state?.missed ? now : now - FIRST_DAYS * DAY);
+  const from = Math.max(since, now - MAX_DAYS * DAY, resetAt);
 
   const incomeOf = (startTime, endTime) => api.signed('/fapi/v1/income', { startTime, endTime, limit: LIMIT });
   const weeks = [];
@@ -219,11 +222,11 @@ async function tryLoad(api, state, resetAt) {
   const found = [];
   const open = {};
   const spans = {};
-  let partial = 0;
+  const missed = new Map((state?.missed || []).filter((t) => t.end > now - FIRST_DAYS * DAY).map((t) => [`${t.symbol}|${t.end}`, t]));
   for (const [id, fills] of groups) {
     const r = positions([...fills.values()], before[id] || 0);
     const symbol = id.split('|')[0];
-    partial += r.partial;
+    for (const { end } of r.missed) missed.set(`${symbol}|${end}`, { symbol, end });
     (spans[symbol] ||= []).push(...r.spans);
     found.push(...r.closed.map((t) => ({ ...t, symbol })));
     if (r.open) open[id] = { id: r.open.id, open: r.open.open, symbol };
@@ -247,8 +250,7 @@ async function tryLoad(api, state, resetAt) {
     trades: found.filter((t) => t.end > resetAt).map((t) => ({
       id: `${t.symbol}-${t.id}`, sym: coinOf(t.symbol), side: t.side, open: t.open, end: t.end, sum: round(t.sum, 4), at: 0,
     })),
-    state: { from: Math.min(now - HOUR, ...Object.values(open).map((p) => p.open)), open, at: Date.now() },
-    partial,
+    state: { from: Math.min(now - HOUR, ...Object.values(open).map((p) => p.open)), open, missed: [...missed.values()], at: Date.now() },
     skipped,
   };
 }

@@ -1680,6 +1680,7 @@ function nextToast() {
   toastKind = next?.kind || null;
   toast.className = next ? `toast is-shown is-${next.kind}` : 'toast';
   if (!next) return;
+  hidePromo();
   toast.textContent = next.text;
   toastTimer = setTimeout(nextToast, next.time);
 }
@@ -2402,7 +2403,7 @@ try {
     const trade = B.unpack(id, raw);
     if (trade) bin.trades[id] = trade;
   }
-  if (saved?.state?.from > 0 && saved.state.open) bin.state = saved.state;
+  if (saved?.state?.from > 0 && saved.state.open) bin.state = { ...saved.state, missed: Array.isArray(saved.state.missed) ? saved.state.missed : undefined };
 } catch {
   // Хранилище недоступно: сделки загрузятся заново.
 }
@@ -2564,6 +2565,16 @@ function forgetBinance() {
   syncBinCloud();
 }
 
+// Закрытые позиции, которых нет в дневнике: их открыли раньше, чем начинается загруженная история.
+function missedHint() {
+  const had = new Set(Object.values(bin.trades).map((t) => `${t.id.slice(0, t.id.lastIndexOf('-'))}|${t.end}`));
+  const list = (bin.state?.missed || []).filter((t) => t.end > seasonStore.meta.resetAt && !had.has(`${t.symbol}|${t.end}`)).sort((a, b) => b.end - a.end);
+  if (!list.length) return '';
+  const names = list.slice(0, 3).map((t) => `${esc(B.coinOf(t.symbol))} (закрыта ${shortDay(S.dayKey(new Date(t.end)))})`).join(', ');
+  const one = list.length === 1;
+  return `<p class="hint" data-missed>${one ? 'Не загружена' : 'Не загружены'} ${list.length} ${plural(list.length, 'позиция', 'позиции', 'позиций')}: ${names}${list.length > 3 ? ' и другие' : ''}. ${one ? 'Она открыта' : 'Они открыты'} раньше, чем начинается загруженная история, поэтому точную сумму не посчитать.</p>`;
+}
+
 const binStatus = () => {
   if (bin.busy) return 'Загружаю сделки…';
   if (bin.error) return bin.error;
@@ -2601,6 +2612,7 @@ function renderBinance() {
       <section class="card season-form">
         <p aria-live="polite" class="${bin.error ? 'tone c-red' : ''}">${binStatus()}</p>
         <p class="hint">В дневнике ${tradesWord(count)} с Binance.${bin.skipped ? ' Контракты не в USDT и USDC не загружаются.' : ''}</p>
+        ${missedHint()}
         ${allowed ? `<button class="btn" data-load${bin.busy ? ' disabled' : ''}>${bin.busy ? 'Загружаю…' : 'Обновить сейчас'}</button>` : '<button class="btn btn-gold" data-pass>Открыть пропуск</button>'}
         <button class="btn btn-soft" data-off>Отключить</button>
       </section>
@@ -3025,6 +3037,76 @@ const bindTeaser = () => {
   const teaser = app.querySelector('[data-teaser]');
   if (teaser) teaser.onclick = () => go({ view: 'pass' }, { push: true });
 };
+
+/* Короткое предложение премиума внизу экрана для тех, у кого его нет.
+   Не чаще раза в три дня, не в первый день и только на спокойных экранах: без форм, окон и не после убытка.
+   Само исчезает через несколько секунд. Закрыли или открыли — неделю не показываем. */
+const PROMO_KEY = 'trading-course:promo'; // только на устройстве: { next } — не показывать раньше
+const PROMO_DELAY = 6000; // сколько человек спокойно смотрит на экран до показа
+const PROMO_TIME = 9000;
+const PROMO_TEXT = {
+  season: ['Узнай свои дорогие ошибки', 'Подробный разбор с премиумом'],
+  journal: ['Сделки пишутся сами', 'Премиум берёт их из Binance'],
+  trainer: ['30 кейсов посложнее', 'Входят в премиум-пропуск'],
+};
+const promo = document.createElement('aside');
+promo.className = 'promo';
+promo.setAttribute('aria-label', 'Премиум-пропуск');
+document.body.append(promo);
+let promoTimer;
+
+const hidePromo = () => {
+  clearTimeout(promoTimer);
+  promo.classList.remove('is-shown');
+};
+function pausePromo(days) {
+  try {
+    localStorage.setItem(PROMO_KEY, JSON.stringify({ next: Date.now() + days * 864e5 }));
+    return true;
+  } catch {
+    return false; // не запомнить, значит, и не показываем: иначе будет надоедать
+  }
+}
+// Вызывается при каждом переходе: пока человек ходит по экранам, отсчёт начинается заново.
+function planPromo() {
+  hidePromo();
+  promoTimer = setTimeout(showPromo, PROMO_DELAY);
+}
+function showPromo() {
+  const { view, tab = 'season' } = history.state || {};
+  const text = !view && Object.hasOwn(PROMO_TEXT, tab) && PROMO_TEXT[tab];
+  const { state } = server;
+  const n = currentSeason();
+  if (!text || !seasonNow() || !state?.price || server.error || state.passes?.includes(n || 1)) return;
+  if (document.hidden || openDialog() || toastKind) return;
+  const today = S.dayKey();
+  if (allTrades().some((t) => t.cd === today && t.res === 'minus')) return;
+  let next = 0;
+  try {
+    next = Number(parse(localStorage.getItem(PROMO_KEY))?.next) || 0;
+  } catch {
+    return;
+  }
+  if (!next) pausePromo(1);
+  if (!next || Date.now() < next || !pausePromo(3)) return;
+  promo.innerHTML = `
+    <button class="promo-open">${pin(n || 1, 4)}<span><span class="lesson-title">${text[0]}</span><span class="hint">${n ? text[1] : 'До 1 января премиум бесплатный'}</span></span></button>
+    <button class="menu-btn" data-close aria-label="Скрыть предложение"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
+  promo.querySelector('.promo-open').onclick = () => {
+    pausePromo(7);
+    go({ view: 'pass' });
+  };
+  promo.querySelector('[data-close]').onclick = () => {
+    pausePromo(7);
+    hidePromo();
+  };
+  promo.classList.add('is-shown');
+  const finish = () => {
+    if (promo.contains(document.activeElement)) promoTimer = setTimeout(finish, 2000); // выбирают с клавиатуры
+    else hidePromo();
+  };
+  promoTimer = setTimeout(finish, PROMO_TIME);
+}
 
 /* Подробный разбор сделок */
 function insightsHtml(closed) {
@@ -3677,6 +3759,7 @@ function renderRoot() {
 
 function render() {
   if (menu.open) menu.close();
+  planPromo();
   const state = history.state || {};
   const { view, id } = state;
 

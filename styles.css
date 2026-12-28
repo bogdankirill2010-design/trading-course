@@ -461,6 +461,14 @@ html:has(.menu[open]) { overflow: hidden; }
 .hero p { color: var(--body); }
 .toast { position: fixed; z-index: 5; left: 50%; bottom: calc(24px + var(--inset-bottom)); width: max-content; max-width: calc(100vw - 32px); padding: 12px 20px; border-radius: 24px; background: var(--text); color: var(--bg); box-shadow: 0 6px 24px rgb(0 0 0 / .45); font-weight: 700; text-align: center; opacity: 0; visibility: hidden; transform: translate(-50%, 16px); pointer-events: none; }
 .toast.is-shown { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
+.promo { position: fixed; z-index: 4; left: 50%; bottom: calc(16px + var(--inset-bottom)); display: flex; align-items: center; gap: 4px; width: min(calc(100vw - 24px), 480px); padding: 8px; border: 1px solid color-mix(in srgb, var(--gold) 45%, var(--card)); border-radius: 18px; background: var(--card); box-shadow: 0 6px 24px rgb(0 0 0 / .45); opacity: 0; visibility: hidden; transform: translate(-50%, 16px); }
+.promo.is-shown { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
+.promo-open { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; padding: 4px; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+.promo-open .hint { display: block; }
+.promo .season-badge { width: 42px; height: 44px; }
+.promo-open .lesson-title { font-size: 16px; line-height: 1.25; }
+.promo-open .hint { font-size: 13px; line-height: 1.3; }
+.promo .menu-btn { width: 44px; height: 44px; border: 0; color: var(--hint); }
 .toast.is-level { background: #ff7426; color: #2b1000; }
 /* Топ сезона, рамки и кубки */
 .framed { position: relative; display: grid; flex: none; }
@@ -685,7 +693,7 @@ h1 + .journal-sum { margin: 6px 0 16px; }
   .tile .lesson-title { font-size: 15px; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .toast { transition: opacity .25s, transform .25s, visibility .25s; }
+  .toast, .promo { transition: opacity .25s, transform .25s, visibility .25s; }
   .flame.ignite { animation: ignite .7s cubic-bezier(.2, 1.4, .4, 1); transform-origin: 50% 90%; }
   .flame.is-lit .flame-in { animation: flicker 2.4s ease-in-out infinite; transform-origin: 24px 52px; }
 }
